@@ -234,13 +234,17 @@ input:checked + .slider:before {
 .btn-grey { background:#6c757d; color:#fff; }
 .btn-lg { padding:12px 30px; font-size:1.1em; }
 .btn-wide { padding:12px 26px; }
+.fab-wrapper { position:relative; display:inline-block; }
 .fab { position:fixed; bottom:18px; right:max(18px, calc((100vw - 800px)/2 + 18px)); border-radius:999px; padding:12px 18px; box-shadow:0 6px 16px rgba(0,0,0,0.25); display:inline-flex; align-items:center; gap:8px; z-index:9999; opacity:0; pointer-events:none; transform:translateY(10px); transition:opacity .2s, transform .2s; }
 .fab.show { opacity:1; pointer-events:auto; transform:translateY(0); }
+.dirty-badge { position:absolute; top:-6px; right:-6px; width:14px; height:14px; background:#ff6b6b; border-radius:50%; opacity:0; transform:scale(0.5); transition:opacity .2s, transform .2s; box-shadow:0 2px 6px rgba(0,0,0,0.25); }
+.fab.show .dirty-badge { opacity:1; transform:scale(1); }
 .toast { position:fixed; top:12px; right:12px; z-index:9999; padding:10px 14px; border-radius:6px; box-shadow:0 6px 16px rgba(0,0,0,0.25); border:1px solid var(--brd); opacity:1; transition:opacity .4s ease, transform .4s ease; }
 .toast.hide { opacity:0; transform:translateY(-8px); }
 .toast-success { background:#0b5137; color:#d1fae5; border-color:#34d399; }
 .toast-error { background:#5b1e24; color:#ffd6db; border-color:#e57373; }
 .toast-info { background:var(--card); color:var(--fg); }
+.toast-warning { background:#4b380a; color:#ffe8b3; border-color:#d1a72a; }
 .status-msg { font-weight:600; color:var(--fg); }
 .alert { padding:15px; border-radius:5px; margin-bottom:10px; border: 1px solid transparent; }
 .alert-ok { background-color:var(--success-bg); color:var(--success-fg); border-color:var(--success-border); }
@@ -252,6 +256,9 @@ input:checked + .slider:before {
 .glow-green { box-shadow:0 0 15px var(--dot-green); }
 .glow-red { box-shadow:0 0 15px var(--dot-red); }
 .glow-blue { box-shadow:0 0 15px var(--dot-blue); }
+.legend-row { display:flex; align-items:center; padding:5px; gap:6px; }
+.log-entry { padding:2px; border-bottom:1px solid #eee; }
+.log-entry.critical { color:#dc3545; font-weight:bold; }
 .tooltip {
     position: relative;
     display: inline-block;
@@ -379,6 +386,12 @@ input:checked + .slider:before {
         padding: 15px;
     }
 }
+@media (max-width: 480px) {
+    .btn-wide, .wifi-save-btn {
+        width: 100%;
+        padding: 12px 16px;
+    }
+}
 )rawliteral";
 
 // ============================================================================
@@ -470,14 +483,14 @@ function validateSleepTimes() {
         
         let unitName = currentUnit >= 60000 ? 'min' : (currentUnit >= 1000 ? 's' : 'ms');
         let displayValue = (SLEEP_MIN_MS / currentUnit).toFixed(1);
-        alert('⚠️ Minimalny czas uśpienia to 5 minut (' + displayValue + ' ' + unitName + ')');
+        showToast('⚠️ Minimalny czas uśpienia to 5 minut (' + displayValue + ' ' + unitName + ')', 'warning');
     } else if (valMs > SLEEP_MAX_MS) {
         sleepField.value = SLEEP_MAX_MS;
         sleepDispField.value = (SLEEP_MAX_MS / currentUnit).toFixed(currentUnit >= 60000 ? 1 : (currentUnit >= 1000 ? 0 : 0));
         
         let unitName = currentUnit >= 60000 ? 'min' : (currentUnit >= 1000 ? 's' : 'ms');
         let displayValue = (SLEEP_MAX_MS / currentUnit).toFixed(1);
-        alert('⚠️ Maksymalny czas uśpienia to 60 minut (' + displayValue + ' ' + unitName + ')');
+        showToast('⚠️ Maksymalny czas uśpienia to 60 minut (' + displayValue + ' ' + unitName + ')', 'warning');
     }
 }
 function toggleTheme(checked) {

@@ -358,12 +358,12 @@ void handleRoot()
             String line = last[(start + i) % maxShow];
             String lower = line;
             lower.toLowerCase();
-            String style = "padding: 2px; border-bottom: 1px solid #eee;";
+            String cls = "log-entry";
             if (lower.indexOf("blad") >= 0 || lower.indexOf("reset") >= 0 || lower.indexOf("brak") >= 0 || lower.indexOf("ota") >= 0)
             {
-                style += "color:#dc3545; font-weight:bold;";
+                cls += " critical";
             }
-            html += "<div style='" + style + "'>" + line + "</div>";
+            html += "<div class='" + cls + "'>" + line + "</div>";
         }
     }
     else
@@ -763,20 +763,20 @@ void handleConfig()
     bool isRed = (!isBlue && (failCount > 0 || WiFi.status() != WL_CONNECTED || simNoWiFi));
     bool isGreen = (!isBlue && !isRed);
 
-    html += F("<div style='display:flex; align-items:center; padding: 5px;");
-    html += F("'><span class='dot dot-green");
+    html += F("<div class='legend-row'>");
+    html += F("<span class='dot dot-green");
     if (isGreen)
         html += F(" glow-green");
     html += F("'></span> <b>Zielona:</b> Internet OK</div>");
 
-    html += F("<div style='display:flex; align-items:center; padding: 5px;");
-    html += F("'><span class='dot dot-red");
+    html += F("<div class='legend-row'>");
+    html += F("<span class='dot dot-red");
     if (isRed)
         html += F(" glow-red");
     html += F("'></span> <b>Czerwona:</b> Awaria / Reset</div>");
 
-    html += F("<div style='display:flex; align-items:center; padding: 5px;");
-    html += F("'><span class='dot dot-blue");
+    html += F("<div class='legend-row'>");
+    html += F("<span class='dot dot-blue");
     if (isBlue)
         html += F(" glow-blue");
     html += F("'></span> <b>Niebieska:</b> Tryb AP / Oczekiwanie</div>");
@@ -1199,7 +1199,10 @@ void handleConfig()
         </div>
 
         <!-- Pływający przycisk zapisu (pokazywany gdy są niezapisane zmiany) -->
-        <button type="button" id="fabSave" class="fab btn-green" title="Zapisz zmiany">💾 Zapisz</button>
+        <div class="fab-wrapper">
+            <button type="button" id="fabSave" class="fab btn-green" title="Zapisz zmiany">💾 Zapisz</button>
+            <span class="dirty-badge" title="Niezapisane zmiany"></span>
+        </div>
 
         <div class="section">
             <h3>Diagnostyka i Testy</h3>
@@ -1620,7 +1623,9 @@ void handleWiFiPage()
     html += F("</div>");
 
     html += F("<div style='text-align:center; margin-top:20px; display:flex; flex-direction:column; gap:14px; align-items:center;'>");
-    html += F("<button type='button' id='saveWiFi' class='btn-blue btn-wide'>💾 Zapisz sieć WiFi</button>");
+    html += F("<div style='width:100%; max-width:300px;'>");
+    html += F("<button type='button' id='saveWiFi' class='btn-blue btn-wide wifi-save-btn'>💾 Zapisz sieć WiFi</button>");
+    html += F("</div>");
 
     html += F("<div class='section' style='width:100%;'>");
     html += F("<h3 style='text-align:center;'>Zapisane sieci WiFi</h3>");
