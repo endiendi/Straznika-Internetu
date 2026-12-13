@@ -27,6 +27,7 @@ void handleClearResetCounters(); // Czyszczenie liczników resetów
 void handleWiFiPage();           // Strona konfiguracji WiFi
 void handleSaveBackupConfig();   // Zapis ustawień sieci rezerwowej
 void handleListWiFi();           // Zwraca listę zapisanych sieci (JSON)
+void handleSetWiFiEnabled();
 
 // Pozostałe funkcje i zmienne (tablica, uaktualnijTablicePlik itp.) są dostępne dzięki #include "WiFiConfig.h"
 
@@ -76,6 +77,9 @@ bool parseAndValidateConfigParams(ESP8266WebServer &srv, Config &cfg)
     cfg.noWiFiTimeout = srv.arg("noWiFiTimeout").toInt();
     Serial.print(F("  • noWiFiTimeout: "));
     Serial.println(cfg.noWiFiTimeout);
+    cfg.noWiFiInitialTimeout = srv.arg("noWiFiInitialTimeout").toInt();
+    Serial.print(F("  • noWiFiInitialTimeout: "));
+    Serial.println(cfg.noWiFiInitialTimeout);
     cfg.apConfigTimeout = srv.arg("apConfigTimeout").toInt();
     Serial.print(F("  • apConfigTimeout: "));
     Serial.println(cfg.apConfigTimeout);
@@ -214,7 +218,7 @@ bool parseAndValidateConfigParams(ESP8266WebServer &srv, Config &cfg)
         cfg.pingInterval, cfg.failLimit, cfg.providerFailureLimit,
         cfg.autoResetCountersHours, cfg.maxPingMs, cfg.lagRetries,
         cfg.bootLoopWindowSeconds, cfg.apMaxAttempts, cfg.routerOffTime,
-        cfg.baseBootTime, cfg.noWiFiTimeout, cfg.intermittentMode,
+        cfg.baseBootTime, cfg.noWiFiTimeout, cfg.noWiFiInitialTimeout, cfg.intermittentMode,
         cfg.awakeWindowMs, cfg.sleepWindowMs, cfg.host1, cfg.host2,
         cfg.gatewayOverride, cfg.useGatewayOverride, cfg.adminUser,
         cfg.adminPass, cfg.maxTotalResetsEver);
@@ -243,6 +247,7 @@ void setupWebServer()
     server.on("/saveconfig", HTTP_POST, handleSaveConfig);
     server.on("/addwifi", HTTP_POST, handleAddWiFi);
     server.on("/listwifi", HTTP_GET, handleListWiFi);
+    server.on("/setwifienabled", HTTP_POST, handleSetWiFiEnabled);
     server.on("/removewifi", HTTP_POST, handleRemoveWiFi);
     server.on("/savebackup", HTTP_POST, handleSaveBackupConfig);
     server.on("/manualconfig", handleManualConfig);
@@ -281,17 +286,13 @@ void handleRoot()
     // Sekcja Statusu
     html += F("<div class='section'><h2>Status</h2>");
 
-    if (failCount == 0)
+    if (internetAvailable && WiFi.status() == WL_CONNECTED && !routerResetInProgress)
     {
         html += F("<div class='alert alert-ok'><b>INTERNET DOSTĘPNY</b></div>");
     }
     else
     {
-        html += F("<div class='alert alert-bad'><b>PROBLEMY Z SIECIĄ (");
-        html += failCount;
-        html += F("/");
-        html += config.failLimit;
-        html += F(")</b></div>");
+        html += F("<div class='alert alert-bad'><b>INTERNET NIEPOTWIERDZONY</b></div>");
     }
 
     html += F("<p>Ostatni Ping: <b>");
@@ -397,11 +398,17 @@ void handleManualReset()
     {
         return;
     }
+    if (routerResetInProgress)
+    {
+        server.send(409, "text/plain", "Reset routera jest juz w toku");
+        return;
+    }
     Serial.println("RĘCZNY RESET ROUTERA!");
     logEvent("RECZNY RESET ROUTERA");
 
     // Blokuj watchdog podczas resetu
     routerResetInProgress = true;
+    internetAvailable = false;
 
     // Zarejestruj ręczny reset w liczniku
     config.routerResetCount++;
@@ -421,9 +428,12 @@ void handleManualReset()
                       totalTime, "/", config.darkMode);
 
     delay(500);
-    digitalWrite(config.pinRelay, HIGH);
+    // Wyłączenie rutera (odcięcie zasilania)
+    digitalWrite(config.pinRelay, config.relayActiveHigh ? HIGH : LOW);
     safeDelay(config.routerOffTime); // Karmi WDT zamiast blokować
-    digitalWrite(config.pinRelay, LOW);
+    // Włączenie rutera (przywrócenie zasilania)
+    digitalWrite(config.pinRelay, config.relayActiveHigh ? LOW : HIGH);
+    routerBootStartTime = millis();
     logEvent("RECZNY RESET ROUTERA zakonczony - router restartuje");
 
     // Czekaj na powrót WiFi lub timeout boot'u
@@ -445,6 +455,7 @@ void handleManualReset()
     routerResetInProgress = false;
     failCount = 0;       // Wyzeruj licznik błędów
     noWiFiStartTime = 0; // Wyzeruj licznik braku WiFi
+    lastPingTime = millis() - config.pingInterval - 1;
 
     if (wifiResumed)
     {
@@ -464,10 +475,13 @@ void handleClearLogs()
 
 void handleClearResetCounters()
 {
+    // Po czyszczeniu liczników wymuś status OK, aby nie nastąpił natychmiastowy reset
+    failCount = 0;
+    statusMsg = "Oczekiwanie...";
     if (!checkAuth())
         return;
 
-    // Wyczyść wszystkie liczniki resetów
+    // Wyczyść wszystkie liczniki resetów w config i RAM
     config.resetDefault = 0;
     config.resetWdt = 0;
     config.resetException = 0;
@@ -477,11 +491,28 @@ void handleClearResetCounters()
     config.resetExt = 0;
     config.routerResetCount = 0;
     config.totalResetsEver = 0;
+    config.totalResets = 0;
+    config.failCount = 0;
+    config.firstResetTime = 0;
+    config.lastResetTime = 0;
+    config.nextResetDelay = FIVE_MINUTES_MS;
+    config.accumulatedFailureTime = 0;
+    config.noWiFiStartTime = 0;
 
-    // Zapisz do config.json
+    // Zmienne RAM (globalne)
+    totalResets = 0;
+    totalResetsEver = 0;
+    failCount = 0;
+    firstResetTime = 0;
+    lastResetTime = 0;
+    nextResetDelay = FIVE_MINUTES_MS;
+    // Dodatkowe zmienne, jeśli są używane
+    // accumulatedFailureTime = 0; // jeśli globalna
+    // noWiFiStartTime = 0; // jeśli globalna
+
     if (saveConfig())
     {
-        logEvent("LICZNIKI RESETOW WYCZYSZCZONE");
+        logEvent("LICZNIKI RESETOW WYCZYSCZONE");
         Serial.println(F("✅ [CLEAR_COUNTERS] Wszystkie liczniki resetów wyczyszczone"));
     }
     else
@@ -542,10 +573,20 @@ void handleSimPingFail()
 {
     if (!checkAuth())
         return;
+    if (routerResetInProgress)
+    {
+        server.send(409, "text/plain", "Reset routera jest juz w toku");
+        return;
+    }
+    simNoWiFi = false;
+    simHighPing = false;
     simPingFail = true;
+    noWiFiStartTime = 0;
+    lagCount = 0;
     simStatus = "Rozpoczęto symulację awarii Ping - oczekiwanie na wykrycie...";
     Serial.println("Uruchomiono symulacje awarii Ping");
     logEvent("Uruchomiono symulacje awarii Ping");
+    server.keepAlive(false);
     redirectTo(server, "/config");
 }
 
@@ -553,10 +594,20 @@ void handleSimNoWiFi()
 {
     if (!checkAuth())
         return;
+    if (routerResetInProgress)
+    {
+        server.send(409, "text/plain", "Reset routera jest juz w toku");
+        return;
+    }
+    simPingFail = false;
+    simHighPing = false;
     simNoWiFi = true;
+    noWiFiStartTime = 0;
+    lagCount = 0;
     simStatus = "Rozpoczęto symulację braku WiFi - oczekiwanie na timeout (60s)...";
     Serial.println("Uruchomiono symulacje braku WiFi");
     logEvent("Uruchomiono symulacje braku WiFi");
+    server.keepAlive(false);
     redirectTo(server, "/config");
 }
 
@@ -564,10 +615,20 @@ void handleSimHighPing()
 {
     if (!checkAuth())
         return;
+    if (routerResetInProgress)
+    {
+        server.send(409, "text/plain", "Reset routera jest juz w toku");
+        return;
+    }
+    simPingFail = false;
+    simNoWiFi = false;
     simHighPing = true;
+    noWiFiStartTime = 0;
+    lagCount = 0;
     simStatus = "Rozpoczęto symulację wysokiego ping - oczekiwanie na wykrycie...";
     Serial.println("Uruchomiono symulacje wysokiego ping");
     logEvent("Uruchomiono symulacje wysokiego ping");
+    server.keepAlive(false);
     redirectTo(server, "/config");
 }
 
@@ -581,11 +642,12 @@ void handleStopSim()
 
     if (wasActive)
     {
-        simStatus = "Symulacja zakończona - Internet przywrócony ręcznie";
-        Serial.println("Symulacja zakończona - Internet przywrócony");
-        logEvent("SYMULACJA: Powrót internetu (reczny)");
+        simStatus = "Symulacja zakończona - oczekiwanie na test połączenia";
+        Serial.println("Symulacja zakończona - oczekiwanie na test połączenia");
+        logEvent("SYMULACJA: Zakonczono recznie");
         failCount = 0;
         noWiFiStartTime = 0;
+        lastPingTime = millis() - config.pingInterval - 1;
     }
     else
     {
@@ -593,6 +655,7 @@ void handleStopSim()
         Serial.println("Symulacje nie były aktywne");
     }
 
+    server.keepAlive(false);
     redirectTo(server, "/config");
 }
 
@@ -699,7 +762,7 @@ void handleConfig()
                 <div style="display:flex; align-items:center; gap:10px;">
                     <span>Tryb ciemny</span>
                     <label class="switch">
-                        <input type="checkbox" id="themeSwitch" name="darkMode" onchange="toggleTheme(this.checked)")rawliteral");
+                        <input type="checkbox" id="themeSwitch" name="darkMode" onchange="toggleTheme(this.checked)" )rawliteral");
     if (config.darkMode)
         html += F(R"rawliteral( checked)rawliteral");
     html += F(R"rawliteral(>
@@ -880,7 +943,7 @@ void handleConfig()
     html += config.routerOffTime;
     html += F(R"rawliteral(">
                     
-                    <label for="baseBootTime">Czas rozruchu routera (grace period): <span class="tooltip">?<span class="tooltiptext">Czas na uruchomienie routera po włączeniu zasilania. ESP nie testuje internetu przez ten okres.</span></span></label>
+                    <label for="baseBootTime">Czas rozruchu routera (grace period): <span class="tooltip">?<span class="tooltiptext">Czas na uruchomienie routera po włączeniu zasilania. ESP może sprawdzać internet, ale nie rozpocznie kolejnego automatycznego resetu w tym okresie.</span></span></label>
                     <div class="time-group">
                         <input type="number" id="baseBootTime_disp" step="0.1" min="0" oninput="updateHidden('baseBootTime')" value=")rawliteral");
     html += config.baseBootTime;
@@ -930,6 +993,21 @@ void handleConfig()
                     </div>
                     <input type="hidden" id="noWiFiTimeout" name="noWiFiTimeout" value=")rawliteral");
     html += config.noWiFiTimeout;
+    html += F(R"rawliteral(">
+
+                    <label for="noWiFiInitialTimeout">Czas oczekiwania przed pierwszym resetem po utracie WiFi: <span class="tooltip">?<span class="tooltiptext">Po jakim czasie od utraty połączenia wykonać PIERWSZY reset (domyślnie 1 min). Kolejne próby użyją 'Czas oczekiwania na WiFi przed resetem' i backoff.</span></span></label>
+                    <div class="time-group">
+                        <input type="number" id="noWiFiInitialTimeout_disp" step="0.1" min="0" oninput="updateHidden('noWiFiInitialTimeout')" value=")rawliteral");
+    html += config.noWiFiInitialTimeout;
+    html += F(R"rawliteral(">
+                        <select id="noWiFiInitialTimeout_unit" class="unit-select" onchange="convertUnit('noWiFiInitialTimeout')">
+                            <option value="1">ms</option>
+                            <option value="1000">s</option>
+                            <option value="60000">min</option>
+                        </select>
+                    </div>
+                    <input type="hidden" id="noWiFiInitialTimeout" name="noWiFiInitialTimeout" value=")rawliteral");
+    html += config.noWiFiInitialTimeout;
     html += F(R"rawliteral(">
 
                     <label for="apConfigTimeout">Timeout w trybie AP (oczekiwanie na konfigurację): <span class="tooltip">?<span class="tooltiptext">Po jakim czasie braku aktywności w AP, spróbować ponownie normalnego trybu STA.</span></span></label>
@@ -1207,7 +1285,7 @@ void handleConfig()
         <div class="section">
             <h3>Diagnostyka i Testy</h3>
                 <p>Scenariusze testowe pozwalają sprawdzić reakcję urządzenia.</p>
-                <p style="font-size:0.9em; color:#666; margin-top:5px;">ℹ️ Symulacje kończą się automatycznie po 3 resetach lub można je zakończyć ręcznie przyciskiem "Symuluj powrót internetu".</p>
+                <p style="font-size:0.9em; color:#666; margin-top:5px;">ℹ️ Symulacja kończy się po jednym resecie routera lub po ręcznym zatrzymaniu. Reset fizycznie przełącza przekaźnik. Następnie sprawdzane jest rzeczywiste połączenie.</p>
     )rawliteral");
     server.sendContent(html);
     html = F(R"rawliteral(
@@ -1446,6 +1524,9 @@ void handleConfig()
         initTimeField('noWiFiTimeout', )rawliteral");
     html += String(config.noWiFiTimeout);
     html += F(R"rawliteral();
+        initTimeField('noWiFiInitialTimeout', )rawliteral");
+    html += String(config.noWiFiInitialTimeout);
+    html += F(R"rawliteral();
         initTimeField('apConfigTimeout', )rawliteral");
     html += String(config.apConfigTimeout);
     html += F(R"rawliteral();
@@ -1520,7 +1601,7 @@ void handleConfig()
         }
         
         configForm.addEventListener('submit', function(e) {
-            var timeFields = ['pingInterval', 'routerOffTime', 'baseBootTime', 'noWiFiTimeout',
+            var timeFields = ['pingInterval', 'routerOffTime', 'baseBootTime', 'noWiFiTimeout', 'noWiFiInitialTimeout',
                              'apConfigTimeout', 'awakeWindowMs', 'sleepWindowMs', 'maxPingMs',
                              'apBackoffMs', 'dhcpTimeoutMs'];
             
@@ -1629,6 +1710,7 @@ void handleWiFiPage()
 
     html += F("<div class='section' style='width:100%;'>");
     html += F("<h3 style='text-align:center;'>Zapisane sieci WiFi</h3>");
+    html += F("<p>Wyłączone sieci są pomijane przy łączeniu. Bieżące połączenie pozostaje aktywne do jego utraty.</p>");
     html += F("<div id='wifiList' style='display:flex; flex-direction:column; gap:8px;'></div>");
     html += F("</div>");
 
@@ -1680,12 +1762,27 @@ function renderWiFiList(items){
         const color=item.networkType==1? '#ff6b6b':'#28a745';
         const label=item.networkType==1? '🔴 Rezerwowa':'🟢 Główna';
         div.style.cssText='display:flex; justify-content:space-between; align-items:center; border-left:4px solid '+color+'; padding:8px; background:var(--inp); border:1px solid var(--brd); border-radius:6px; min-height:46px;';
-        div.innerHTML = `<span><b>${item.ssid}</b> <small style="opacity:0.7;">[${label}]</small></span>`;
+        const info=document.createElement('span');
+        const name=document.createElement('b');
+        name.textContent=item.ssid;
+        const state=document.createElement('small');
+        state.style.opacity='0.7';
+        state.textContent=` [${label}] - ${item.enabled ? 'Włączona' : 'Wyłączona'}`;
+        info.append(name,state);
+        div.appendChild(info);
+        const actions=document.createElement('span');
+        const toggle=document.createElement('button');
+        toggle.type='button';
+        toggle.textContent=item.enabled ? 'Wyłącz' : 'Włącz';
+        toggle.onclick=()=>setWiFiEnabled(item.ssid,!item.enabled);
+        actions.appendChild(toggle);
         const btn=document.createElement('button');
+        btn.type='button';
         btn.textContent='🗑️ Usuń';
         btn.style.backgroundColor='#dc3545';
         btn.onclick=()=>removeWiFi(item.index);
-        div.appendChild(btn);
+        actions.appendChild(btn);
+        div.appendChild(actions);
         wrap.appendChild(div);
     });
 }
@@ -1698,6 +1795,20 @@ function loadWiFiList(){
         console.error(e);
         const wrap=document.getElementById('wifiList');
         if(wrap) wrap.innerHTML="<p style='color:red; text-align:center;'>Błąd pobierania listy</p>";
+    });
+}
+
+function setWiFiEnabled(ssid,enabled){
+    const body=`ssid=${encodeURIComponent(ssid)}&enabled=${enabled ? '1' : '0'}`;
+    fetch('/setwifienabled',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},credentials:'include',body})
+    .then(r=>r.text().then(t=>({ok:r.ok && !r.redirected,redirected:r.redirected,text:t})))
+    .then(res=>{
+        if(!res.ok) throw new Error(res.redirected ? 'Sesja wygasła. Zaloguj się ponownie.' : (res.text||'Błąd zmiany stanu sieci.'));
+        loadWiFiList();
+    })
+    .catch(e=>{
+        console.error(e);
+        alert(e.message||'Błąd zmiany stanu sieci WiFi.');
     });
 }
 
@@ -1780,7 +1891,12 @@ void handleAddWiFi()
         return;
     }
 
-    uaktualnijTablicePlik(ssid, pass, networkType);
+    if (!uaktualnijTablicePlik(ssid, pass, networkType))
+    {
+        logEvent("WiFi: Blad zapisu sieci");
+        server.send(500, "text/plain; charset=utf-8", "Błąd zapisu sieci WiFi.");
+        return;
+    }
 
     String successMsg = "Sieć " + ssid + " (" + (networkType == 1 ? "rezerwowa" : "główna") + ") została zapisana.";
     server.send(200, "text/plain", successMsg);
@@ -1817,11 +1933,53 @@ void handleListWiFi()
         json += esc;
         json += "\",\"networkType\":";
         json += tablica[i].networkType;
+        json += ",\"enabled\":";
+        json += tablica[i].enabled ? "true" : "false";
         json += '}';
     }
     json += ']';
 
     server.send(200, "application/json", json);
+}
+
+void handleSetWiFiEnabled()
+{
+    if (!checkAuth())
+        return;
+    if (!server.hasArg("ssid") || !server.hasArg("enabled") ||
+        (server.arg("enabled") != "0" && server.arg("enabled") != "1"))
+    {
+        server.send(400, "text/plain; charset=utf-8", "Nieprawidłowe dane sieci.");
+        return;
+    }
+
+    String ssid = server.arg("ssid");
+    for (int i = 0; i < wielkoscTablicy; i++)
+    {
+        if (ssid.length() == 0 || tablica[i].ssid != ssid)
+            continue;
+
+        bool previous = tablica[i].enabled;
+        bool enabled = server.arg("enabled") == "1";
+        if (previous != enabled)
+        {
+            tablica[i].enabled = enabled;
+            if (!zapiszTabliceDoPliku(WIFI_CONFIG_FILES, tablica))
+            {
+                tablica[i].enabled = previous;
+                logEvent("WiFi: Blad zapisu stanu sieci");
+                server.send(500, "text/plain; charset=utf-8", "Błąd zapisu stanu sieci.");
+                return;
+            }
+            if (!enabled && WiFi.status() != WL_CONNECTED && WiFi.SSID() == ssid &&
+                !WiFi.disconnect(false, false))
+                Serial.println("[WIFI] Nie udalo sie przerwac proby laczenia");
+            logEvent(enabled ? "WiFi: Wlaczono zapisana siec" : "WiFi: Wylaczono zapisana siec");
+        }
+        server.send(200, "text/plain; charset=utf-8", enabled ? "Sieć włączona." : "Sieć wyłączona.");
+        return;
+    }
+    server.send(404, "text/plain; charset=utf-8", "Nie znaleziono zapisanej sieci.");
 }
 
 void handleRemoveWiFi()
@@ -1835,11 +1993,22 @@ void handleRemoveWiFi()
     }
 
     int index = server.arg("index").toInt();
-    if (index >= 0 && index < wielkoscTablicy)
+    if (index >= 0 && index < wielkoscTablicy && tablica[index].ssid.length() > 0)
     {
-        tablica[index].ssid = "";
-        tablica[index].pass = "";
-        zapiszTabliceDoPliku(WIFI_CONFIG_FILES, tablica);
+        WiFiNetwork previous[WIELKOSC_TABLICY];
+        for (int i = 0; i < wielkoscTablicy; i++)
+            previous[i] = tablica[i];
+        for (int i = index; i < wielkoscTablicy - 1; i++)
+            tablica[i] = tablica[i + 1];
+        tablica[wielkoscTablicy - 1] = WiFiNetwork();
+        if (!zapiszTabliceDoPliku(WIFI_CONFIG_FILES, tablica))
+        {
+            for (int i = 0; i < wielkoscTablicy; i++)
+                tablica[i] = previous[i];
+            logEvent("WiFi: Blad zapisu po usunieciu sieci");
+            server.send(500, "text/plain; charset=utf-8", "Błąd zapisu po usunięciu sieci.");
+            return;
+        }
         server.send(200, "text/plain", "Sieć została usunięta z listy.");
     }
     else
@@ -1915,6 +2084,11 @@ void handleUpdateResult()
     {
         return;
     }
+    if (routerResetInProgress)
+    {
+        server.send(409, "text/plain", "Reset routera jest juz w toku");
+        return;
+    }
     server.sendHeader("Connection", "close");
     if (Update.hasError())
     {
@@ -1941,6 +2115,8 @@ void handleUpdateUpload()
     {
         return;
     }
+    if (routerResetInProgress)
+        return;
     HTTPUpload &upload = server.upload();
     static bool otaReject = false; // odrzuć kolejne chunki po błędzie
     static size_t otaBytes = 0;    // zlicz zapisane bajty
@@ -2037,6 +2213,11 @@ void handleFactoryReset()
 {
     if (!checkAuth())
         return;
+    if (routerResetInProgress)
+    {
+        server.send(409, "text/plain", "Reset routera jest juz w toku");
+        return;
+    }
 
     // Usuwanie plików konfiguracyjnych
     if (LittleFS.exists(CONFIG_FILE))
@@ -2057,6 +2238,11 @@ void handleReboot()
 {
     if (!checkAuth())
         return;
+    if (routerResetInProgress)
+    {
+        server.send(409, "text/plain", "Reset routera jest juz w toku");
+        return;
+    }
     sendCountdownPage(server, "🔄 Restartowanie urządzenia",
                       "Urządzenie uruchamia się ponownie. Za chwilę nastąpi automatyczne przekierowanie...",
                       15, "/", config.darkMode);

@@ -239,7 +239,12 @@ void addWiFiViaSerial(String command)
     Serial.print(ssid);
     Serial.println(F("'..."));
 
-    uaktualnijTablicePlik(ssid, pass, networkType);
+    if (!uaktualnijTablicePlik(ssid, pass, networkType))
+    {
+        Serial.println(F("Błąd zapisu sieci WiFi."));
+        logEvent("Serial: Blad zapisu sieci WiFi");
+        return;
+    }
 
     // Weryfikacja dodania
     if (tablica[0].ssid == ssid && tablica[0].pass == pass && tablica[0].networkType == networkType)

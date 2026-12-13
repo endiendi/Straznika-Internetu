@@ -10,17 +10,18 @@ struct Config
     int failLimit = 3;
     unsigned long routerOffTime = 60000;
     unsigned long baseBootTime = 150000;
-    unsigned long apConfigTimeout = 600000; // Timeout oczekiwania na konfigurację WiFi w AP (domyślnie 10 min)
-    int apMaxAttempts = 4;                  // Po ilu próbach wyjścia z AP zmień na reset routera (domyślnie 4)
-    unsigned long apBackoffMs = 3600000;    // Backoff po niepowodzeniu AP (domyślnie 60 min)
-    unsigned long dhcpTimeoutMs = 300000;   // Timeout dla DHCP (domyślnie 5 min)
-    unsigned long noWiFiTimeout = 600000;   // Domyślnie 10 minut
-    bool noWiFiBackoff = false;             // Czy wydłużać czas przy awarii
-    bool darkMode = false;                  // Tryb ciemny
-    int globalUnit = 1000;                  // Domyślna globalna jednostka (ms=1, s=1000, min=60000)
-    bool intermittentMode = false;          // Praca przerywana (uśpienia między cyklami)
-    unsigned long awakeWindowMs = 300000;   // Jak długo pracować przed snem (domyślnie 5 min)
-    unsigned long sleepWindowMs = 900000;   // Jak długo spać w trybie przerywanym (domyślnie 15 min)
+    unsigned long apConfigTimeout = 600000;     // Timeout oczekiwania na konfigurację WiFi w AP (domyślnie 10 min)
+    int apMaxAttempts = 4;                      // Po ilu próbach wyjścia z AP zmień na reset routera (domyślnie 4)
+    unsigned long apBackoffMs = 3600000;        // Backoff po niepowodzeniu AP (domyślnie 60 min)
+    unsigned long dhcpTimeoutMs = 300000;       // Timeout dla DHCP (domyślnie 5 min)
+    unsigned long noWiFiTimeout = 600000;       // Domyślnie 10 minut
+    unsigned long noWiFiInitialTimeout = 60000; // Czas przed pierwszym resetem po utracie WiFi (domyślnie 1 minuta)
+    bool noWiFiBackoff = false;                 // Czy wydłużać czas przy awarii
+    bool darkMode = false;                      // Tryb ciemny
+    int globalUnit = 1000;                      // Domyślna globalna jednostka (ms=1, s=1000, min=60000)
+    bool intermittentMode = false;              // Praca przerywana (uśpienia między cyklami)
+    unsigned long awakeWindowMs = 300000;       // Jak długo pracować przed snem (domyślnie 5 min)
+    unsigned long sleepWindowMs = 900000;       // Jak długo spać w trybie przerywanym (domyślnie 15 min)
     String host1 = "8.8.8.8";
     String host2 = "1.1.1.1";
     String gatewayOverride = "";     // Ręcznie podany adres bramy (opcjonalnie)
@@ -54,7 +55,7 @@ struct Config
     int providerFailureLimit = 5;             // Limit resetów bez sukcesu, po którym uznać awarię dostawcy
     int maxPingMs = 2000;                     // Maksymalny czas ping w ms, powyżej którego uznaje się lag
     int lagRetries = 3;                       // Ile pingów w jednym teście do potwierdzenia lagu
-    int maxTotalResetsEver = 20;              // Maksymalna liczba resetów ogółem, niezależnie od powodzenia
+    int maxTotalResetsEver = 1000;            // Maksymalna liczba resetów ogółem (większa domyślna aby nie blokować urządzenia)
     int totalResetsEver = 0;                  // Licznik wszystkich resetów ever
     int autoResetCountersHours = 0;           // Auto-reset liczników po X godzinach (0 = wyłączone)
     unsigned long accumulatedFailureTime = 0; // Skumulowany czas awarii w milisekundach

@@ -1,0 +1,24 @@
+#ifndef RECOVERY_TIMING_H
+#define RECOVERY_TIMING_H
+
+#include <stdint.h>
+
+inline bool routerOffTimeElapsed(uint32_t now, uint32_t startedAt, uint32_t duration)
+{
+    return static_cast<uint32_t>(now - startedAt) >= duration;
+}
+
+inline bool wifiReconnectDue(bool physicallyConnected, uint32_t now, uint32_t lastAttempt, uint32_t interval)
+{
+    return !physicallyConnected && static_cast<uint32_t>(now - lastAttempt) >= interval;
+}
+
+inline uint32_t resetCooldownRemaining(uint32_t now, uint32_t restoredAt, uint32_t delay, int resetCount)
+{
+    if (resetCount <= 0)
+        return 0;
+    uint32_t elapsed = static_cast<uint32_t>(now - restoredAt);
+    return elapsed >= delay ? 0 : delay - elapsed;
+}
+
+#endif

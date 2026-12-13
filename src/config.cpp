@@ -91,6 +91,7 @@ bool saveConfig()
     doc["routerOffTime"] = config.routerOffTime;
     doc["baseBootTime"] = config.baseBootTime;
     doc["noWiFiTimeout"] = config.noWiFiTimeout;
+    doc["noWiFiInitialTimeout"] = config.noWiFiInitialTimeout;
     doc["apConfigTimeout"] = config.apConfigTimeout;
     doc["apMaxAttempts"] = config.apMaxAttempts;
     doc["apBackoffMs"] = config.apBackoffMs;
@@ -155,7 +156,8 @@ bool saveConfig()
     doc["backupNetworkFailCount"] = config.backupNetworkFailCount;
 
     // Tablica czasów scheduled resetów (format HH:MM)
-    JsonArray scheduledTimes = doc.createNestedArray("scheduledResetTimes");
+    // JsonArray scheduledTimes = doc.createNestedArray("scheduledResetTimes");
+    JsonArray scheduledTimes = doc["scheduledResetTimes"].to<JsonArray>();
     for (int i = 0; i < 5; i++)
     {
         scheduledTimes.add(config.scheduledResetTimes[i]);
@@ -214,6 +216,7 @@ bool loadConfig()
         config.routerOffTime = 60000;
         config.baseBootTime = 150000;
         config.noWiFiTimeout = 600000;
+        config.noWiFiInitialTimeout = 60000;
         config.apConfigTimeout = 600000;
         config.apMaxAttempts = 4;
         config.apBackoffMs = 3600000;
@@ -245,7 +248,7 @@ bool loadConfig()
         config.providerFailureLimit = 5;
         config.maxPingMs = 2000;
         config.lagRetries = 3;
-        config.maxTotalResetsEver = 20;
+        config.maxTotalResetsEver = 1000;
         config.totalResetsEver = 0;
         config.resetDefault = 0;
         config.resetWdt = 0;
@@ -289,6 +292,7 @@ bool loadConfig()
     config.routerOffTime = doc["routerOffTime"] | 60000;
     config.baseBootTime = doc["baseBootTime"] | 150000;
     config.noWiFiTimeout = doc["noWiFiTimeout"] | 600000;
+    config.noWiFiInitialTimeout = doc["noWiFiInitialTimeout"] | 60000;
     config.apConfigTimeout = doc["apConfigTimeout"] | 600000;
     config.apMaxAttempts = doc["apMaxAttempts"] | 4;
     config.apBackoffMs = doc["apBackoffMs"] | 3600000;
@@ -328,6 +332,8 @@ bool loadConfig()
     Serial.println(config.awakeWindowMs);
     Serial.print(F("  • config.noWiFiTimeout: "));
     Serial.println(config.noWiFiTimeout);
+    Serial.print(F("  • config.noWiFiInitialTimeout: "));
+    Serial.println(config.noWiFiInitialTimeout);
     Serial.print(F("  • config.darkMode: "));
     Serial.println(config.darkMode ? "ON" : "OFF");
     Serial.print(F("  • config.ledBrightness: "));
@@ -383,8 +389,18 @@ bool loadConfig()
     config.providerFailureLimit = doc["providerFailureLimit"] | 5;
     config.maxPingMs = doc["maxPingMs"] | 2000;
     config.lagRetries = doc["lagRetries"] | 3;
-    config.maxTotalResetsEver = doc["maxTotalResetsEver"] | 20;
+    config.maxTotalResetsEver = doc["maxTotalResetsEver"] | 1000;
     config.totalResetsEver = doc["totalResetsEver"] | 0;
+
+    // Migration: jeśli użytkownik ma starszą konfigurację z domyślną 20, podnieśmy ją
+    // do nowej bezpiecznej wartości (nie nadpisujemy jeżeli użytkownik jawnie ustawił inną wartość)
+    if (doc["maxTotalResetsEver"].is<int>() && (int)doc["maxTotalResetsEver"] == 20)
+    {
+        Serial.println("[CONFIG] Migracja: podnoszę maxTotalResetsEver 20 -> 1000 (nowy domyślny)");
+        config.maxTotalResetsEver = 1000;
+        // Zapisz poprawioną konfigurację, aby urządzenie nie zablokowało się po restarcie
+        saveConfig();
+    }
     config.resetDefault = doc["resetDefault"] | 0;
     config.resetWdt = doc["resetWdt"] | 0;
     config.resetException = doc["resetException"] | 0;

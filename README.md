@@ -6,6 +6,9 @@ Urządzenie oparte na układzie ESP8266, którego zadaniem jest monitorowanie st
 ## Funkcjonalności
 *   **Monitorowanie**: Cykliczne sprawdzanie dostępności internetu (Ping do 8.8.8.8 i 1.1.1.1).
 *   **Auto-Reset**: Automatyczny restart routera po przekroczeniu limitu błędów.
+    Po przywróceniu zasilania strażnik sprawdza internet także podczas rozruchu routera;
+    przed kolejnym automatycznym resetem stosuje przerwę. Panel działa, o ile połączenie
+    z urządzeniem jest dostępne (np. przez osobną sieć lub AP).
 *   **Panel WWW**: Konfiguracja parametrów, podgląd statusu i logów zdarzeń przez przeglądarkę.
 *   **Sieć Rezerwowa (v1.1.2+)**: Automatyczne przełączenie na drugi router/hotspot w przypadku wyczerpania prób naprawy sieci głównej (domyślnie drugi przekaźnik D2).
 *   **Inteligentne zarządzanie**:
@@ -57,12 +60,19 @@ Domyślne dane dostępowe do panelu:
 W zakładce "Konfiguracja":
 *   **Sieci WiFi**: Wpisz nazwę (SSID) i hasło swojej sieci domowej, a następnie kliknij "Dodaj sieć".
     - Możesz oznaczyć sieć jako **Główna** (Primary) lub **Rezerwowa** (Backup) – rezerwowe włączają się gdy główna zawiedzie.
+    - Na liście zapisanych sieci można wyłączyć lub ponownie włączyć sieć bez usuwania hasła. Wyłączona sieć jest pomijana przy następnym łączeniu; bieżące połączenie nie jest przerywane. Gdy nie ma włączonych sieci i Wi-Fi jest rozłączone, urządzenie uruchamia AP konfiguracyjne.
+    - Starsze wersje firmware nie uwzględniają stanu włączenia i mogą próbować łączyć się z wyłączonymi sieciami.
 *   **Parametry aplikacji**: Dostosuj czasy pingowania, limity błędów oraz czasy resetu routera.
 *   **Sieć Rezerwowa** (v1.1.2+): 
     - Włącz opcję "Sieć rezerwowa" jeśli posiadasz drugi router/hotspot.
     - Ustaw pin przekaźnika drugiego routera (domyślnie D2 – bezpieczny na starcie).
     - Skonfiguruj próg włączenia backupu (liczba błędów) i interwał powrotu do głównej.
 Po zapisaniu konfiguracji urządzenie spróbuje połączyć się z Twoją siecią. Jeśli się uda, dioda zmieni kolor na zielony (po udanym pingu).
+
+**Uwaga:** symulacje awarii w panelu mogą uruchomić rzeczywisty przekaźnik. Przed testami
+odłącz od niego router i sprawdź działanie oraz polaryzację przekaźnika. Symulacja kończy
+się po jednym resecie routera albo po ręcznym zatrzymaniu; następnie urządzenie sprawdza
+rzeczywiste połączenie. Symulacja braku Wi-Fi nie rozłącza działającego Wi-Fi.
 
 ### 4. Sieć Rezerwowa (Backup Network) – v1.1.2+
 

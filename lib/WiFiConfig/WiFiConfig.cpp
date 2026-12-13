@@ -54,7 +54,6 @@ bool initLittleFS()
 }
 
 void zapiszDoTablicy(const String &ssid, const String &pass, int networkType);
-void zapiszTabliceDoPliku(const char *nazwaPliku, WiFiNetwork sieci[]);
 void wyczyscTablice(WiFiNetwork sieci[], int wielkoscTablicy);
 
 int liczbaZajetychMiejscTablicy(WiFiNetwork sieci[], int maxSize)
@@ -68,6 +67,29 @@ int liczbaZajetychMiejscTablicy(WiFiNetwork sieci[], int maxSize)
         }
     }
     return licznik;
+}
+
+int liczbaWlaczonychSieci(const WiFiNetwork sieci[], int maxSize)
+{
+    int count = 0;
+    for (int i = 0; i < maxSize; i++)
+        if (sieci[i].enabled && sieci[i].ssid.length() > 0)
+            count++;
+    return count;
+}
+
+int znajdzWlaczonaSiec(const WiFiNetwork sieci[], int maxSize, int networkType, int startIndex)
+{
+    if (maxSize <= 0 || startIndex < 0 || startIndex >= maxSize)
+        return -1;
+    for (int i = 0; i < maxSize; i++)
+    {
+        int idx = (startIndex + i) % maxSize;
+        if (sieci[idx].enabled && sieci[idx].ssid.length() > 0 &&
+            (networkType < 0 || sieci[idx].networkType == networkType))
+            return idx;
+    }
+    return -1;
 }
 
 void uruchomAP()
@@ -90,15 +112,16 @@ void uruchommDNS()
 
 void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)(), int filterNetworkType)
 {
-    int liczbaZajetych = liczbaZajetychMiejscTablicy(sieci, wielkoscTablicy);
     if (!uruchomTrybTestowy)
     {
         Serial.println("\nŁączenie z WiFi...");
 
         bool polaczenieUdane = false;
 
-        for (int i = 0; i < liczbaZajetych; i++)
+        for (int i = 0; i < wielkoscTablicy; i++)
         {
+            if (!sieci[i].enabled || sieci[i].ssid.length() == 0)
+                continue;
             // Filtruj sieci wg typu, jeśli filterNetworkType != -1
             if (filterNetworkType >= 0 && sieci[i].networkType != filterNetworkType)
             {
@@ -130,7 +153,8 @@ void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)(), int filterNetworkTyp
             if (WiFi.status() == WL_CONNECTED)
             {
                 Serial.printf("\nDane sieci z którą się połączyło ssid %s hasło %s \n", ssid, password);
-                uaktualnijTablicePlik(ssid, password, sieci[i].networkType);
+                if (!uaktualnijTablicePlik(ssid, password, sieci[i].networkType))
+                    Serial.println("[WIFI] Nie udalo sie zapisac kolejnosci sieci");
                 // zapiszDoTablicy(ssid, password);
                 // zapiszTabliceDoPliku(WIFI_CONFIG_FILES, tablica);
                 Serial.println("\nPołączono z WiFi!");
@@ -154,16 +178,25 @@ void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)(), int filterNetworkTyp
         Serial.println("\nTryb testowy, nie połączono z WiFi");
     }
 }
-void uaktualnijTablicePlik(const String &ssid, const String &pass, int networkType)
+bool uaktualnijTablicePlik(const String &ssid, const String &pass, int networkType)
 {
     Serial.printf("[WiFiConfig] uaktualnijTablicePlik: SSID='%s', Type=%d\n", ssid.c_str(), networkType);
+    WiFiNetwork previous[WIELKOSC_TABLICY];
+    for (int i = 0; i < wielkoscTablicy; i++)
+        previous[i] = tablica[i];
     zapiszDoTablicy(ssid, pass, networkType);
-    zapiszTabliceDoPliku(WIFI_CONFIG_FILES, tablica);
+    if (zapiszTabliceDoPliku(WIFI_CONFIG_FILES, tablica))
+        return true;
+    for (int i = 0; i < wielkoscTablicy; i++)
+        tablica[i] = previous[i];
+    return false;
 }
 void zapiszDoTablicy(const String &ssid, const String &pass, int networkType)
 {
     int liczbaZajetych = liczbaZajetychMiejscTablicy(tablica, wielkoscTablicy);
     int indexIstniejacy = -1;
+    String ssidCopy = ssid;
+    String passCopy = pass;
     if (ssid != "")
     {
         for (int i = 0; i < liczbaZajetych; i++)
@@ -178,13 +211,15 @@ void zapiszDoTablicy(const String &ssid, const String &pass, int networkType)
 
         if (indexIstniejacy != -1)
         {
+            bool enabled = tablica[indexIstniejacy].enabled;
             for (int i = indexIstniejacy; i > 0; i--)
             {
                 tablica[i] = tablica[i - 1];
             }
-            tablica[0].ssid = ssid;
-            tablica[0].pass = pass;
+            tablica[0].ssid = ssidCopy;
+            tablica[0].pass = passCopy;
             tablica[0].networkType = networkType;
+            tablica[0].enabled = enabled;
             // Serial.println("2");
             return;
         }
@@ -207,9 +242,10 @@ void zapiszDoTablicy(const String &ssid, const String &pass, int networkType)
             liczbaZajetych++;
         }
 
-        tablica[0].ssid = ssid;
-        tablica[0].pass = pass;
+        tablica[0].ssid = ssidCopy;
+        tablica[0].pass = passCopy;
         tablica[0].networkType = networkType;
+        tablica[0].enabled = true;
         // Serial.println("5");
     }
 }
@@ -236,27 +272,42 @@ void wyczyscTablice(WiFiNetwork sieci[], int wielkoscTablicy)
         // sieci[i].pass[0] = '\0'; // Pusty ciąg dla hasła
         sieci[i].ssid = "";
         sieci[i].pass = "";
+        sieci[i].networkType = 0;
+        sieci[i].enabled = true;
     }
     Serial.println("Tablica wyczyszczona.");
 }
 
-void zapiszTabliceDoPliku(const char *nazwaPliku, WiFiNetwork sieci[])
+bool zapiszTabliceDoPliku(const char *nazwaPliku, WiFiNetwork sieci[])
 {
-    File plik = LittleFS.open(nazwaPliku, "w");
+    String tempPath = String(nazwaPliku) + ".tmp";
+    File plik = LittleFS.open(tempPath, "w");
     if (!plik)
     {
         Serial.println("Błąd zapisu pliku!");
-        return;
+        return false;
     }
-    int liczbaSieci = liczbaZajetychMiejscTablicy(sieci, wielkoscTablicy);
-    for (int i = 0; i < liczbaSieci; i++)
+    bool ok = true;
+    for (int i = 0; i < wielkoscTablicy; i++)
     {
-        plik.println(sieci[i].ssid);
-        plik.println(sieci[i].pass);
-        plik.println(sieci[i].networkType);
+        if (sieci[i].ssid.length() == 0)
+            continue;
+        String metadata = String(sieci[i].networkType) + "," + (sieci[i].enabled ? "1" : "0");
+        ok = plik.println(sieci[i].ssid) == sieci[i].ssid.length() + 2 && ok;
+        ok = plik.println(sieci[i].pass) == sieci[i].pass.length() + 2 && ok;
+        ok = plik.println(metadata) == metadata.length() + 2 && ok;
     }
+    plik.flush();
+    ok = ok && plik.getWriteError() == 0;
     plik.close();
+    if (!ok || !LittleFS.rename(tempPath.c_str(), nazwaPliku))
+    {
+        Serial.println("Błąd zapisu konfiguracji WiFi!");
+        LittleFS.remove(tempPath);
+        return false;
+    }
     Serial.println("Tablica zapisana.");
+    return true;
 }
 
 void trim(String &str)
@@ -272,6 +323,7 @@ void odczytajTabliceZPliku(const char *nazwaPliku)
         File plik = LittleFS.open(nazwaPliku, "r");
         if (plik)
         {
+            wyczyscTablice(tablica, wielkoscTablicy);
             int liczbaZajetych = 0;
             while (plik.available() && liczbaZajetych < wielkoscTablicy)
             {
@@ -288,6 +340,16 @@ void odczytajTabliceZPliku(const char *nazwaPliku)
                 String typeStr = plik.readStringUntil('\n');
                 typeStr.trim();
                 tablica[liczbaZajetych].networkType = typeStr.toInt();
+                int separator = typeStr.indexOf(',');
+                if (separator < 0)
+                    tablica[liczbaZajetych].enabled = true;
+                else
+                {
+                    String enabledStr = typeStr.substring(separator + 1);
+                    tablica[liczbaZajetych].enabled = enabledStr == "1";
+                    if (enabledStr != "0" && enabledStr != "1")
+                        Serial.println("Nieprawidłowy stan sieci WiFi - sieć wyłączona");
+                }
 
                 liczbaZajetych++;
             }
@@ -305,6 +367,7 @@ void odczytajTabliceZPliku(const char *nazwaPliku)
         File plik = LittleFS.open(oldFile, "r");
         if (plik)
         {
+            wyczyscTablice(tablica, wielkoscTablicy);
             int liczbaZajetych = 0;
             while (plik.available() && liczbaZajetych < wielkoscTablicy)
             {
@@ -326,7 +389,11 @@ void odczytajTabliceZPliku(const char *nazwaPliku)
             plik.close();
 
             // Zapisz w nowym formacie
-            zapiszTabliceDoPliku(nazwaPliku, tablica);
+            if (!zapiszTabliceDoPliku(nazwaPliku, tablica))
+            {
+                Serial.println("Blad zapisu podczas migracji WiFi - stary plik zachowany.");
+                return;
+            }
 
             // Zmień nazwę starego pliku (backup)
             LittleFS.rename(oldFile, "/wifi_config.txt.bak");

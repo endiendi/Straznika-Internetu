@@ -1,6 +1,7 @@
 #include "watchdog.h"
 #include "config.h"
 #include "constants.h"
+#include "recovery_timing.h"
 #include "WiFiConfig.h"
 #include "app_globals.h" // Centralne extern deklaracje
 #include <ESP8266WiFi.h>
@@ -31,11 +32,23 @@ bool pingGateway()
     // Jeśli nie mamy bramy (np. klient DHCP nie dostał adresu) traktuj jak błąd
     if ((gw[0] == 0) && (gw[1] == 0) && (gw[2] == 0) && (gw[3] == 0))
     {
+        // Jeśli był ustawiony override i jest niepoprawny, zarejestruj to w logach
+        if (config.useGatewayOverride && config.gatewayOverride.length() > 0)
+        {
+            Serial.printf("[WATCHDOG] Nieprawidłowy gatewayOverride: %s\n", config.gatewayOverride.c_str());
+            logEvent(String("Nieprawidlowy gatewayOverride: ") + config.gatewayOverride);
+        }
         return false;
     }
 
     // Jedno zapytanie wystarczy do klasyfikacji, nie nadpisujemy lastPingMs (to jest ping do zewnętrznych hostów)
-    return Ping.ping(gw, 1);
+    bool ok = Ping.ping(gw, 1);
+    if (!ok)
+    {
+        // Loguj tylko przy niepowodzeniu (żeby nie spamować seriala przy każdym cyklu)
+        Serial.printf("[WATCHDOG] Ping bramy (%s) nie powiódł się\n", gw.toString().c_str());
+    }
+    return ok;
 }
 
 // === HARMONOGRAM RESETÓW - PARSE HH:MM ===
@@ -110,7 +123,7 @@ void handleBackupNetworkSwitching()
     int backupNetworkIndex = -1;
     for (int i = 0; i < wielkoscTablicy; i++)
     {
-        if (tablica[i].ssid.length() > 0 && tablica[i].networkType == 1) // type 1 = backup
+        if (tablica[i].enabled && tablica[i].ssid.length() > 0 && tablica[i].networkType == 1)
         {
             backupNetworkCount++;
             if (backupNetworkIndex == -1)
@@ -156,7 +169,8 @@ void handleBackupNetworkSwitching()
     if (!onPrimaryNetwork && (now - config.lastBackupSwitchTime) >= config.backupNetworkRetryInterval)
     {
         // Jeśli rezerwowa działa (failCount niski), spróbuj powrotu do głównej
-        if (config.backupNetworkFailCount < 2)
+        int primaryIndex = znajdzWlaczonaSiec(tablica, wielkoscTablicy, 0);
+        if (config.backupNetworkFailCount < 2 && primaryIndex >= 0)
         {
             Serial.println("[BACKUP] Attempting to switch back to primary network");
             logEvent("BACKUP: Próba powrotu do sieci głównej");
@@ -170,11 +184,8 @@ void handleBackupNetworkSwitching()
             failCount = 0;
 
             // Przełącz WiFi na sieć główną
-            if (tablica[0].ssid.length() > 0)
-            {
-                Serial.printf("[BACKUP] Connecting to primary: %s\n", tablica[0].ssid.c_str());
-                WiFi.begin(tablica[0].ssid.c_str(), tablica[0].pass.c_str());
-            }
+            Serial.printf("[BACKUP] Connecting to primary: %s\n", tablica[primaryIndex].ssid.c_str());
+            WiFi.begin(tablica[primaryIndex].ssid.c_str(), tablica[primaryIndex].pass.c_str());
         }
         else
         {
@@ -197,25 +208,102 @@ void handleBackupNetworkSwitching()
     }
 }
 
+static bool resetCooldownActive()
+{
+    return resetCooldownRemaining(millis(), lastResetTime, nextResetDelay, totalResets) > 0;
+}
+
+static void reconnectDisconnectedWiFi(bool connected)
+{
+    static bool waiting = false;
+    static unsigned long lastAttempt = 0;
+    static int nextIndex = 0;
+    const unsigned long reconnectInterval = 30000UL;
+
+    if (connected)
+    {
+        waiting = false;
+        return;
+    }
+
+    if (!waiting)
+    {
+        waiting = true;
+        lastAttempt = millis();
+        String currentSsid = WiFi.SSID();
+        for (int i = 0; i < wielkoscTablicy; i++)
+        {
+            if (tablica[i].enabled && tablica[i].ssid == currentSsid && tablica[i].ssid.length() > 0 &&
+                tablica[i].networkType == (config.backupNetworkActive ? 1 : 0))
+            {
+                nextIndex = i;
+                break;
+            }
+        }
+        return;
+    }
+
+    if (!wifiReconnectDue(connected, millis(), lastAttempt, reconnectInterval))
+        return;
+    lastAttempt = millis();
+
+    int idx = znajdzWlaczonaSiec(tablica, wielkoscTablicy,
+                                 config.backupNetworkActive ? 1 : 0, nextIndex);
+    if (idx >= 0)
+    {
+        Serial.printf("[WATCHDOG] Reconnecting to saved network idx=%d\n", idx);
+        logEvent("WATCHDOG: Proba ponownego polaczenia z WiFi");
+        WiFi.begin(tablica[idx].ssid.c_str(), tablica[idx].pass.c_str());
+        nextIndex = (idx + 1) % wielkoscTablicy;
+        return;
+    }
+
+    Serial.println("[WATCHDOG] Brak wlaczonej sieci aktywnego typu");
+}
+
 void monitorInternetConnection()
 {
+    bool wifiConnected = (WiFi.status() == WL_CONNECTED);
+    if (!wifiConnected && config.backupNetworkActive &&
+        znajdzWlaczonaSiec(tablica, wielkoscTablicy, 1) < 0 &&
+        znajdzWlaczonaSiec(tablica, wielkoscTablicy, 0) >= 0)
+    {
+        digitalWrite(config.pinRelayBackup, config.relayActiveHigh ? LOW : HIGH);
+        config.backupNetworkActive = false;
+        backupRouterBootStartTime = 0;
+        logEvent("BACKUP: Brak wlaczonej sieci rezerwowej - powrot do glownej");
+    }
+    if (!routerResetInProgress)
+        reconnectDisconnectedWiFi(wifiConnected);
+
     // === WATCHDOG DISABLE ===
     // Jeśli watchdog wyłączony, nie monitoruj i nie resetuj
     if (!config.watchdogEnabled)
     {
         ledOK(); // Sygnał że wszystko OK (watchdog wyłączony)
+        internetAvailable = false;
         statusMsg = "Watchdog WYŁĄCZONY";
         return;
     }
 
-    // === BACKUP NETWORK MANAGEMENT ===
-    handleBackupNetworkSwitching();
+    // Diagnostic: loguj zmianę statusu WiFi (tylko przy zmianie, by nie spamować)
+    static int _lastWifiStatus = -1;
+    int _currentWifiStatus = WiFi.status();
+    if (_currentWifiStatus != _lastWifiStatus)
+    {
+        Serial.printf("[WATCHDOG] WiFi.status change: %d -> %d (WL_CONNECTED=%d)\n", _lastWifiStatus, _currentWifiStatus, WL_CONNECTED);
+        _lastWifiStatus = _currentWifiStatus;
+    }
 
     // Pomiń sprawdzanie podczas resetu routera
     if (routerResetInProgress)
     {
         return;
     }
+
+    // === BACKUP NETWORK MANAGEMENT ===
+    if (!simPingFail && !simNoWiFi && !simHighPing)
+        handleBackupNetworkSwitching();
 
     // === SCHEDULED RESETS (Cykliczne resety o wybranym czasie - z dokładnością do minuty) ===
     if (config.scheduledResetsEnabled)
@@ -250,15 +338,11 @@ void monitorInternetConnection()
                 unsigned long elapsedMillis = millis() - config.ntpSyncMillis;
                 estimatedOfflineTime = config.lastNtpSync + (elapsedMillis / 1000);
             }
-            else
-            {
-                // Nigdy nie było synchronizacji - nie możemy resetować
-                return;
-            }
         }
 
         // Teraz mamy czas (z NTP lub offline timer) - sprawdzaj zaplanowane resety
-        if (shouldExecuteScheduledReset(estimatedOfflineTime))
+        if ((hasValidNtp || config.lastNtpSync > 0) &&
+            !resetCooldownActive() && shouldExecuteScheduledReset(estimatedOfflineTime))
         {
             struct tm *timeinfo = localtime(&estimatedOfflineTime);
             int currentHour = timeinfo->tm_hour;
@@ -271,7 +355,7 @@ void monitorInternetConnection()
             statusMsg = "Zaplanowany reset routera...";
             config.lastScheduledResetTime = estimatedOfflineTime;
             saveConfig();
-            wykonajReset();
+            requestReset("scheduledReset");
             return;
         }
     }
@@ -310,18 +394,15 @@ void monitorInternetConnection()
                 Serial.println("[BACKUP] Auto-reset: Powrót do sieci głównej po wyczerpaniu czasu");
                 logEvent("BACKUP: Auto-reset liczników - powrót do sieci głównej");
 
-                // Wyłącz drugi przekaźnik
-                digitalWrite(config.pinRelayBackup, config.relayActiveHigh ? LOW : HIGH);
-                delay(100);
-
-                config.backupNetworkActive = false;
-                config.backupNetworkFailCount = 0;
-                backupRouterBootStartTime = 0;
-
-                // Przełącz WiFi na sieć główną
-                if (tablica[0].ssid.length() > 0)
+                int primaryIndex = znajdzWlaczonaSiec(tablica, wielkoscTablicy, 0);
+                if (primaryIndex >= 0)
                 {
-                    WiFi.begin(tablica[0].ssid.c_str(), tablica[0].pass.c_str());
+                    digitalWrite(config.pinRelayBackup, config.relayActiveHigh ? LOW : HIGH);
+                    delay(100);
+                    config.backupNetworkActive = false;
+                    config.backupNetworkFailCount = 0;
+                    backupRouterBootStartTime = 0;
+                    WiFi.begin(tablica[primaryIndex].ssid.c_str(), tablica[primaryIndex].pass.c_str());
                 }
             }
 
@@ -349,41 +430,41 @@ void monitorInternetConnection()
     }
 
     // Sprawdzamy czy jest połączenie WiFi (uwzględniając symulację braku WiFi)
-    bool isConnected = (WiFi.status() == WL_CONNECTED);
+    wifiConnected = (WiFi.status() == WL_CONNECTED);
+    bool isConnected = wifiConnected;
     if (simNoWiFi)
         isConnected = false;
+
+    static bool wasConnected = false;
+    if (isConnected && !wasConnected)
+        lastPingTime = millis() - config.pingInterval - 1;
+    wasConnected = isConnected;
+
+    unsigned long gracePeriodTime = routerBootStartTime;
+    bool isBackupGracePeriod = false;
+    if (config.backupNetworkActive && backupRouterBootStartTime > 0)
+    {
+        gracePeriodTime = backupRouterBootStartTime;
+        isBackupGracePeriod = true;
+    }
+    bool inGracePeriod = gracePeriodTime > 0 && millis() - gracePeriodTime < config.baseBootTime;
+    if (gracePeriodTime > 0 && !inGracePeriod)
+    {
+        if (isBackupGracePeriod)
+            backupRouterBootStartTime = 0;
+        else
+            routerBootStartTime = 0;
+    }
 
     if (isConnected)
     {
         noWiFiStartTime = 0; // Reset licznika braku WiFi, skoro jest połączenie
 
-        // Grace period po starcie routera - poczekaj zanim zaczynsz testy
-        // Router przez pierwszych 1,5 min jest niestabilny (EMI)
-        unsigned long gracePeriodTime = routerBootStartTime;
-        bool isBackupGracePeriod = false;
-
-        // Jeśli w trybie backup, użyj backup boot time
-        if (config.backupNetworkActive && backupRouterBootStartTime > 0)
+        if (inGracePeriod)
         {
-            gracePeriodTime = backupRouterBootStartTime;
-            isBackupGracePeriod = true;
-        }
-
-        if (gracePeriodTime > 0 && millis() - gracePeriodTime < config.baseBootTime)
-        {
-            // Jesteśmy w grace period - nie testuj internetu
             unsigned long remainMs = config.baseBootTime - (millis() - gracePeriodTime);
             String routerLabel = isBackupGracePeriod ? "Router backup" : "Router";
             statusMsg = routerLabel + " startuje... grace period " + String(remainMs / 1000) + "s";
-            return; // Pomiń testy
-        }
-        else if (gracePeriodTime > 0)
-        {
-            // Grace period skończony, router powinien być stabilny
-            if (isBackupGracePeriod)
-                backupRouterBootStartTime = 0; // Zresetuj flagę backup
-            else
-                routerBootStartTime = 0; // Zresetuj flagę główną
         }
 
         if (millis() - lastPingTime > config.pingInterval)
@@ -391,39 +472,66 @@ void monitorInternetConnection()
             lastPingTime = millis();
             ESP.wdtFeed();
 
+            // Diagnostic: wypisz parametry cyklu testowego (przydatne przy braku widoczności w terminalu)
+            String gwStr = (config.useGatewayOverride && config.gatewayOverride.length() > 0) ? config.gatewayOverride : WiFi.gatewayIP().toString();
+            Serial.printf("[WATCHDOG] Network check: gateway=%s host1=%s host2=%s pingInterval=%lu failCount=%d totalResets=%d\n",
+                          gwStr.c_str(), config.host1.c_str(), config.host2.c_str(), config.pingInterval, failCount, totalResets);
+
             // Najpierw sprawdź, czy osiągalna jest brama (router). Jeśli nie, to problem lokalny/LAN.
             static int gatewayFailCount = 0;
+            bool internetChecked = false;
+            bool internetOK = false;
             if (!pingGateway())
             {
-                gatewayFailCount++;
-                failCount = 0; // Nie mieszaj błędów pingu do Internetu z brakiem bramy
-                statusMsg = "Brama nie odpowiada (" + String(gatewayFailCount) + "/" + String(config.failLimit) + ")";
-
-                if (gatewayFailCount == 1 || gatewayFailCount == config.failLimit)
+                // Jeśli ping bramy nie powiódł się, sprawdź czy zewnętrzne hosty odpowiadają.
+                // Dzięki temu wykryjemy przypadki, gdy brama blokuje ICMP, a Internet i tak działa.
+                internetOK = sprawdzInternet();
+                internetChecked = true;
+                if (internetOK)
                 {
-                    logEvent("Brama (" + WiFi.gatewayIP().toString() + ") nie odpowiada " + String(gatewayFailCount) + "/" + String(config.failLimit));
+                    Serial.println("[WATCHDOG] Gateway ICMP fail, but external hosts reachable — ignoring gateway ICMP failure");
+                    logEvent("Gateway ICMP blocked? External ping OK - pomijam sprawdzenie bramy");
+                    gatewayFailCount = 0; // Zignoruj błędy pingu bramy
+                    // Nie return - przejdziemy dalej do normalnej ścieżki sprawdzania Internetu
                 }
-
-                // INTELIGENTNA DETEKCJA: Jeśli ostatni reset był z powodu gateway i problem się powtarza,
-                // to nie jest zwykłe zawieszenie routera - traktuj jako awarię dostawcy (limit 5 prób)
-                if (gatewayFailCount >= config.failLimit)
+                else
                 {
-                    if (lastGatewayFailReset && totalResets > 0)
+                    internetAvailable = false;
+                    if (inGracePeriod)
+                        return;
+                    gatewayFailCount++;
+                    failCount = 0; // Nie mieszaj błędów pingu do Internetu z brakiem bramy
+                    ledFail();
+                    statusMsg = "Brama nie odpowiada (" + String(gatewayFailCount) + "/" + String(config.failLimit) + ")";
+
+                    // Loguj aktualnie używaną bramę (override lub DHCP)
+                    String gwStr = (config.useGatewayOverride && config.gatewayOverride.length() > 0) ? config.gatewayOverride : WiFi.gatewayIP().toString();
+                    if (gatewayFailCount == 1 || gatewayFailCount == config.failLimit)
                     {
-                        // Drugi raz z rzędu brak gateway po resecie → awaria dostawcy
-                        logEvent("Gateway nie wrócił po resecie - prawdopodobnie awaria dostawcy (Total: " + String(totalResets) + ")");
-                        lastGatewayFailReset = false; // Reset flagi, przełączamy na tryb awarii dostawcy
-                        // Od teraz failCount i totalResets będą kontrolować limit 5 prób
+                        logEvent("Brama (" + gwStr + ") nie odpowiada " + String(gatewayFailCount) + "/" + String(config.failLimit));
                     }
-                    else
+
+                    // INTELIGENTNA DETEKCJA: Jeśli ostatni reset był z powodu gateway i problem się powtarza,
+                    // to nie jest zwykłe zawieszenie routera - traktuj jako awarię dostawcy (limit 5 prób)
+                    if (gatewayFailCount >= config.failLimit)
                     {
-                        // Pierwszy raz brak gateway → prawdopodobnie zawieszenie routera
-                        logEvent("Prawdopodobnie zawieszenie routera - wykonuję reset");
-                        lastGatewayFailReset = true; // Zapamiętaj że resetujemy z powodu gateway
+                        if (lastGatewayFailReset && totalResets > 0)
+                        {
+                            // Drugi raz z rzędu brak gateway po resecie → awaria dostawcy
+                            logEvent("Gateway nie wrócił po resecie - prawdopodobnie awaria dostawcy (Total: " + String(totalResets) + ")");
+                            lastGatewayFailReset = false; // Reset flagi, przełączamy na tryb awarii dostawcy
+                            // Od teraz failCount i totalResets będą kontrolować limit 5 prób
+                        }
+                        else
+                        {
+                            // Pierwszy raz brak gateway → prawdopodobnie zawieszenie routera
+                            logEvent("Prawdopodobnie zawieszenie routera - wykonuję reset");
+                            lastGatewayFailReset = true; // Zapamiętaj że resetujemy z powodu gateway
+                        }
+                        requestReset("gatewayFail");
                     }
-                    wykonajReset();
+                    return; // Nie sprawdzaj Internetu, skoro brama jest martwa
                 }
-                return; // Nie sprawdzaj Internetu, skoro brama jest martwa
             }
             else
             {
@@ -431,14 +539,19 @@ void monitorInternetConnection()
                 lastGatewayFailReset = false; // Reset OK, nie był problem z gateway
             }
 
-            if (sprawdzInternet())
+            if (internetChecked ? internetOK : sprawdzInternet())
             {
                 ledOK();
+                internetAvailable = true;
+                routerBootStartTime = 0;
+                backupRouterBootStartTime = 0;
                 if (failCount > 0)
                     logEvent("Internet OK (Po " + String(failCount) + " bledach)");
                 failCount = 0;
                 lagCount = 0; // Reset licznika spike'ów gdy internet OK
                 statusMsg = "Internet OK";
+                if (!simPingFail && !simNoWiFi && !simHighPing && simStatus.startsWith("Symulacja zakończona"))
+                    simStatus = "Symulacja zakończona - internet potwierdzony";
 
                 // --- POPRAWKA: Logika sukcesu ---
                 // Jeśli Internet działa, a mamy zarejestrowane wcześniejsze resety, to znaczy, że AWARIA MINĘŁA.
@@ -463,6 +576,8 @@ void monitorInternetConnection()
                     config.totalResets = 0;
                     config.nextResetDelay = FIVE_MINUTES_MS;
                     config.firstResetTime = 0;
+                    config.lastResetTime = 0;
+                    lastResetTime = 0;
                     if (!saveConfig())
                     {
                         Serial.println("BŁĄD ZAPISU CONFIG PO SUKCESIE!");
@@ -472,7 +587,11 @@ void monitorInternetConnection()
             }
             else
             {
+                internetAvailable = false;
+                if (inGracePeriod)
+                    return;
                 failCount++;
+                Serial.printf("[WATCHDOG] failCount -> %d (limit=%d)\n", failCount, config.failLimit);
                 ledFail();
                 if (failCount == 1 || failCount == config.failLimit)
                 {
@@ -486,7 +605,7 @@ void monitorInternetConnection()
 
                 if (failCount >= config.failLimit)
                 {
-                    wykonajReset();
+                    requestReset("internetFail");
                 }
             }
         }
@@ -494,23 +613,33 @@ void monitorInternetConnection()
     else
     {
         // --- Watchdog dla braku WiFi ---
+        internetAvailable = false;
         ledFail(); // Sygnalizacja błędu diodą
+        if (inGracePeriod)
+        {
+            noWiFiStartTime = 0;
+            statusMsg = "Router startuje... oczekiwanie na WiFi";
+            return;
+        }
         statusMsg = "Brak połączenia z WiFi";
         failCount = 0; // Resetujemy licznik błędów pingu, bo brak WiFi to inna kategoria błędu
 
         if (noWiFiStartTime == 0)
         {
             noWiFiStartTime = millis();
-            logEvent("Utracono polaczenie WiFi");
+            Serial.println("[WATCHDOG] WiFi lost - starting noWiFi timer");
+            logEvent(simNoWiFi && wifiConnected ? "SYMULACJA: Wykryto brak WiFi" : "Utracono polaczenie WiFi");
             if (simNoWiFi)
             {
                 simStatus = "Wykryto brak WiFi - rozpoczęto odliczanie...";
             }
         }
 
-        unsigned long currentTimeout = config.noWiFiTimeout;
+        // Użyj krótkiego timeoutu przed PIERWSZYM resetem, a po pierwszym użyj standardowego noWiFiTimeout (+backoff jeśli włączony).
+        unsigned long baseTimeout = (totalResets == 0) ? config.noWiFiInitialTimeout : config.noWiFiTimeout;
+        unsigned long currentTimeout = baseTimeout;
 
-        // Logika Backoff: Jeśli włączona i były już resety, wydłużamy czas
+        // Logika Backoff: tylko przy kolejnych próbach (gdy totalResets>0)
         if (config.noWiFiBackoff && totalResets > 0)
         {
             unsigned long extra = (unsigned long)totalResets * FIVE_MINUTES_MS; // +5 minut za każdy reset
@@ -522,7 +651,21 @@ void monitorInternetConnection()
         // Dla symulacji używamy krótkiego czasu (1 min)
         unsigned long timeout = simNoWiFi ? SIM_NO_WIFI_TIMEOUT_MS : currentTimeout;
 
-        if (millis() - noWiFiStartTime > timeout)
+        // Diagnostic: okresowe raportowanie stanu noWiFi (co 10s)
+        static unsigned long _lastNoWiFiProgressLog = 0;
+        if (noWiFiStartTime != 0 && millis() - _lastNoWiFiProgressLog >= 10000)
+        {
+            _lastNoWiFiProgressLog = millis();
+            unsigned long elapsedSec = (millis() - noWiFiStartTime) / 1000;
+            unsigned long timeoutSec = timeout / 1000;
+            unsigned long backoffExtraSec = (currentTimeout > config.noWiFiTimeout) ? ((currentTimeout - config.noWiFiTimeout) / 1000) : 0;
+            const char *which = (totalResets == 0) ? "initial" : "normal";
+            unsigned long remaining = (elapsedSec >= timeoutSec) ? 0 : (timeoutSec - elapsedSec);
+            Serial.printf("[WATCHDOG] noWiFi timer (%s): elapsed=%lus remaining=%lus timeout=%lus backoffExtra=%lus totalResets=%d\n",
+                          which, elapsedSec, remaining, timeoutSec, backoffExtraSec, totalResets);
+        }
+
+        if (millis() - noWiFiStartTime > timeout && !resetCooldownActive())
         {
             logEvent("Brak WiFi przez " + String(timeout / 1000) + "s (Limit: " + String(currentTimeout / 1000) + "s) - reset routera");
             statusMsg = "Brak WiFi - reset";
@@ -530,7 +673,13 @@ void monitorInternetConnection()
             {
                 simStatus = "Brak WiFi przez " + String(timeout / 1000) + "s - rozpoczynam reset routera...";
             }
-            wykonajReset();
+
+            // Wykonaj żądanie resetu, ale zapobiegaj natychmiastowym powtórkom
+            requestReset("noWiFiTimeout");
+
+            // Throttle: restartuj licznik noWiFi aby zapobiec spamowi "requestReset" do czasu
+            // kolejnej pełnej okresu timeout. Pozwala to na kolejną próbę resetu dopiero po upłynięciu timeout.
+            noWiFiStartTime = millis();
         }
         else if (simNoWiFi)
         {
@@ -568,6 +717,12 @@ bool sprawdzInternet()
 
         if (!pingSuccess)
         {
+            Serial.printf("[WATCHDOG] sprawdzInternet: attempt %d/%d - hosts unreachable (%s, %s)\n",
+                          attempt, retries, config.host1.c_str(), config.host2.c_str());
+            if (attempt == retries)
+            {
+                logEvent("Brak pingu do hostow: " + config.host1 + ", " + config.host2 + " (potwierdzenie po " + String(retries) + " prob)");
+            }
             // Żaden host nie odpowiada - to nie lag, to brak pingu
             return false;
         }
@@ -621,8 +776,62 @@ void safeDelay(unsigned long ms)
     }
 }
 
+static unsigned long relayOffStartTime = 0;
+static unsigned long relayOffDuration = 0;
+static int resetRelayPin = 0;
+static int resetRelayOnLevel = LOW;
+static bool resetFromSimulation = false;
+
+void serviceRouterReset()
+{
+    if (!routerResetInProgress || !routerOffTimeElapsed(millis(), relayOffStartTime, relayOffDuration))
+        return;
+
+    digitalWrite(resetRelayPin, resetRelayOnLevel);
+    routerResetInProgress = false;
+    routerBootStartTime = millis();
+    lastResetTime = routerBootStartTime;
+    noWiFiStartTime = 0;
+    lastPingTime = millis() - config.pingInterval - 1;
+    statusMsg = "Router startuje... oczekiwanie na internet";
+    logEvent("Zasilanie routera przywrocone - oczekiwanie na internet");
+    if (resetFromSimulation)
+    {
+        simPingFail = false;
+        simNoWiFi = false;
+        simHighPing = false;
+        simResetCount = 0;
+        simStatus = "Symulacja zakończona - sprawdzanie rzeczywistego połączenia";
+        logEvent("Symulacja zakonczona po resecie - sprawdzanie polaczenia");
+        resetFromSimulation = false;
+    }
+}
+
+void requestReset(const char *reason)
+{
+    if (routerResetInProgress)
+        return;
+
+    if (resetCooldownActive())
+    {
+        unsigned long remaining = resetCooldownRemaining(millis(), lastResetTime, nextResetDelay, totalResets);
+        statusMsg = "Oczekiwanie przed kolejnym resetem: " + String(remaining / 1000) + "s";
+        return;
+    }
+
+    // Zarejestruj powód żądania resetu i obecny stan liczników przed próbą resetu
+    Serial.printf("[WATCHDOG] requestReset: reason=%s failCount=%d totalResets=%d totalResetsEver=%d status='%s'\n",
+                  reason ? reason : "(null)", failCount, totalResets, totalResetsEver, statusMsg.c_str());
+    logEvent(String("REQUEST_RESET: ") + (reason ? reason : "(null)") + " failCount=" + String(failCount) + " totalResets=" + String(totalResets));
+
+    wykonajReset();
+}
+
 void wykonajReset()
 {
+    if (routerResetInProgress)
+        return;
+
     // === SAFE MODE CHECK ===
     if (safeMode)
     {
@@ -639,8 +848,6 @@ void wykonajReset()
     static int resetsInWindow = 0;
     static unsigned long windowStart = 0;
 
-    bool wasSimulation = (simPingFail || simNoWiFi || simHighPing);
-
     if (millis() - windowStart > SHORT_TIME_WINDOW)
     {
         resetsInWindow = 0;
@@ -648,40 +855,29 @@ void wykonajReset()
     }
     if (resetsInWindow >= MAX_RESETS_SHORT_TIME)
     {
-        Serial.println("Zbyt wiele resetów w krótkim czasie! Zatrzymano resety.");
-        logEvent("ZATRZYMANO RESETY (Zbyt wiele w oknie czasowym)");
+        unsigned long windowAge = millis() - windowStart;
+        Serial.printf("Zbyt wiele resetów w krótkim czasie! Zatrzymano resety. (inWindow=%d windowAgeMs=%lu)\n", resetsInWindow, windowAge);
+        logEvent(String("ZATRZYMANO RESETY (Zbyt wiele w oknie czasowym) inWindow=") + String(resetsInWindow) + " ageMs=" + String(windowAge));
         statusMsg = "Zatrzymano resety - zbyt wiele w krótkim czasie";
         return;
     }
-    resetsInWindow++;
+    // Dodatkowa weryfikacja totalResetsEver — jeśli wartość jest absurdalna, zresetuj ją (ochrona przed uszkodzeniem NOINIT/config)
+    if (totalResetsEver < 0 || totalResetsEver > 1000000)
+    {
+        Serial.printf("[WATCHDOG] WARNING: implausible totalResetsEver=%d detected — normalizing to 0\n", totalResetsEver);
+        totalResetsEver = 0;
+        config.totalResetsEver = 0;
+        saveConfig();
+    }
 
     // Sprawdzenie maksymalnej liczby resetów ogółem
     if (totalResetsEver >= config.maxTotalResetsEver)
     {
-        Serial.println("Osiągnięto maksymalną liczbę resetów ogółem! Zatrzymano resety.");
+        Serial.printf("Osiągnięto maksymalną liczbę resetów ogółem! (totalResetsEver=%d >= max=%d) Zatrzymano resety.\n", totalResetsEver, config.maxTotalResetsEver);
         logEvent("ZATRZYMANO RESETY (Maksymalna liczba ogółem)");
         statusMsg = "Zatrzymano resety - maksymalna liczba ogółem";
         return;
     }
-    totalResetsEver++;
-
-    // Sprawdź symulacje i ewentualnie wyłącz po kilku resetach
-    if (simPingFail || simNoWiFi || simHighPing)
-    {
-        simResetCount++;
-        simStatus = "Reset nr " + String(simResetCount) + "/3 - procedura resetu w toku...";
-        if (simResetCount >= 3)
-        {
-            simPingFail = false;
-            simNoWiFi = false;
-            simHighPing = false;
-            Serial.println("AUTOMATYCZNIE WYŁĄCZONO SYMULACJE po " + String(simResetCount) + " resetach!");
-            logEvent("AUTOMATYCZNIE WYLACZONO SYMULACJE");
-            simStatus = "Symulacja zakończona - wykonano 3 resety";
-            simResetCount = 0;
-        }
-    }
-
     if (totalResets >= config.providerFailureLimit)
     {
         if (providerFailureNotified)
@@ -699,14 +895,20 @@ void wykonajReset()
         return;                         // Nie wykonuj resetu
     }
 
+    resetsInWindow++;
+    totalResetsEver++;
+    resetFromSimulation = simPingFail || simNoWiFi || simHighPing;
+    if (totalResets > 0)
+    {
+        nextResetDelay += FIVE_MINUTES_MS;
+        if (nextResetDelay > BACKOFF_MAX_MS)
+            nextResetDelay = BACKOFF_MAX_MS;
+    }
     totalResets++;                // Zwiększamy licznik
     config.routerResetCount++;    // Licznik resetów routera
     routerResetInProgress = true; // Blokuj watchdog podczas resetu
-
-    // --- POPRAWKA: Obliczamy czasy PRZED restartem ---
-    nextResetDelay += FIVE_MINUTES_MS; // Zwiększ opóźnienie o 5 min
-    if (nextResetDelay > 3600000)
-        nextResetDelay = 3600000; // Max 60 min (zmienilem na 60min, 12 to troche malo)
+    internetAvailable = false;
+    ledFail();
 
     statusMsg = "Trwa procedura resetu...";
     Serial.println("RESET RUTERA!");
@@ -716,61 +918,27 @@ void wykonajReset()
         simStatus = "Wyłączam router na " + String(config.routerOffTime / 1000) + "s...";
     }
 
-    // Wyłączenie rutera
-    digitalWrite(config.pinRelay, HIGH);
-    safeDelay(config.routerOffTime);
-    digitalWrite(config.pinRelay, LOW);
-
-    if (simPingFail || simNoWiFi || simHighPing)
-    {
-        simStatus = "Czekam na restart routera (" + String(config.baseBootTime / 1000) + "s)...";
-    }
-
-    // Czekanie na wstanie rutera
-    elapsedMillis bootTimer;
-    while (bootTimer < (unsigned long)config.baseBootTime)
-    {
-        ESP.wdtFeed();
-        delay(100); // Krótki delay w pętli - OK (pętla ma wyjście, karmi WDT)
-        if ((millis() / 500) % 2 == 0)
-            ledFail();
-        else
-            ledOK();
-    }
-
-    // Oznacz że router właśnie się włączył - grace period będzie obsługiwany w monitorInternetConnection()
-    routerBootStartTime = millis();
-
-    // Liczniki są utrzymywane w sekcji .noinit; nie zapisujemy na Flash aby ograniczyć zużycie.
+    // Zapisz stan awarii przed odcięciem zasilania routera.
     config.totalResets = totalResets;
     config.totalResetsEver = totalResetsEver;
     config.nextResetDelay = nextResetDelay;
-    config.firstResetTime = (firstResetTime == 0) ? millis() : firstResetTime;
-    config.lastResetTime = millis();
+    config.firstResetTime = 0;
+    config.lastResetTime = 0;
     config.failCount = 0;
     config.noWiFiStartTime = 0;
 
     // Zapisz liczniki do konfiguracji
     if (!saveConfig())
     {
-        Serial.println("BŁĄD: Nie udało się zapisać config przed restartem!");
-        logEvent("BLAD ZAPISU CONFIG PRZED RESTARTEM");
+        Serial.println("BŁĄD: Nie udało się zapisać liczników resetu!");
+        logEvent("BLAD ZAPISU LICZNIKOW RESETU");
     }
 
-    if (wasSimulation)
-    {
-        Serial.println("Tryb symulacji: Pomijam restart ESP.");
-        logEvent("Symulacja: Pominieto restart ESP");
-        simStatus = "Reset zakończony - wznawianie monitorowania...";
-        failCount = 0;
-        noWiFiStartTime = 0;
-        routerResetInProgress = false; // Odblokuj watchdog
-        return;
-    }
-
-    Serial.println("Restart ESP...");
-    ESP.restart();
-    // Tutaj kod już nie dotrze, i to jest OK.
+    resetRelayPin = config.pinRelay;
+    resetRelayOnLevel = config.relayActiveHigh ? LOW : HIGH;
+    relayOffDuration = config.routerOffTime;
+    relayOffStartTime = millis();
+    digitalWrite(resetRelayPin, config.relayActiveHigh ? HIGH : LOW);
 }
 
 void handleButtonPress()

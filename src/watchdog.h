@@ -19,6 +19,7 @@ extern String statusMsg;
 extern int simResetCount;
 extern bool providerFailureNotified;
 extern bool routerResetInProgress;              // Flaga blokująca watchdog podczas resetu routera
+extern bool internetAvailable;                  // Wynik ostatniego potwierdzonego testu
 extern int lagCount;                            // Licznik wysokich pingów z rzędu (dla Lag Detection)
 extern bool lastGatewayFailReset;               // Czy ostatni reset był z powodu braku gateway
 extern unsigned long ntpLastSyncTime;           // Czas ostatniej synchronizacji z NTP
@@ -34,7 +35,9 @@ bool pingGateway();
 bool shouldExecuteScheduledReset(time_t currentTime); // Funkcja do sprawdzania harmonogramu resetów (format HH:MM)
 void handleBackupNetworkSwitching();                  // Obsługa przełączania na sieć rezerwową
 void safeDelay(unsigned long ms);
+void requestReset(const char *reason);
 void wykonajReset();
+void serviceRouterReset();
 void handleButtonPress();
 
 #endif

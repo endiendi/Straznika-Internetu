@@ -50,6 +50,7 @@ int simResetCount = 0;                       // Licznik resetów podczas symulac
 String simStatus = "";                       // Szczegółowy status symulacji
 bool providerFailureNotified = false;        // Dodano brakującą zmienną używaną w watchdog.cpp
 bool routerResetInProgress = false;          // Flaga blokująca watchdog podczas resetu routera
+bool internetAvailable = false;
 int lagCount = 0;                            // Licznik wysokich pingów z rzędu (Lag Detection)
 int knownNetworksCount = 0;                  // Liczba zapisanych sieci Wi-Fi (pierwsze uruchomienie)
 unsigned long apModeBackoffUntil = 0;        // Czas do końca backoff po porażce AP
@@ -531,9 +532,10 @@ void setup()
   // === KRYTYCZNE: Bezpieczny stan przekaźnika podczas rozruchu ===
   // Piny mogą przez ułamek sekundy być w stanie losowym, co mogłoby włączyć/wyłączyć router
   // Wymuszamy stan BEZPIECZNY (przekaźnik wyłączony) ZANIM cokolwiek innego
-  pinMode(D1, OUTPUT);   // Pin przekaźnika - NATYCHMIAST ustawić
-  digitalWrite(D1, LOW); // LOW = NC (Normally Closed) = przekaźnik wyłączony = router bezpieczny
-  delayMicroseconds(10); // Pewny margines
+  pinMode(D1, OUTPUT); // Pin przekaźnika - NATYCHMIAST ustawić
+  // Ustaw przekaźnik w stan bezpieczny zgodnie z config.relayActiveHigh
+  digitalWrite(D1, config.relayActiveHigh ? LOW : HIGH); // Przekaźnik wyłączony (router bezpieczny)
+  delayMicroseconds(10);                                 // Pewny margines
 
   Serial.begin(74880); // Zmniejszona prędkość = mniejszy bufor RAM
   delay(500);
@@ -618,7 +620,8 @@ void setup()
           config.safeModeActive = true;
 
           // Wymusz bezpieczny stan przekaźnika
-          digitalWrite(D1, LOW); // Przekaźnik wyłączony (NC) - router bezpieczny
+          pinMode(config.pinRelay, OUTPUT);
+          digitalWrite(config.pinRelay, config.relayActiveHigh ? LOW : HIGH);
 
           logEvent("BOOT_LOOP DETECTED - SAFE MODE ACTIVATED (Reason: " + String(resetReason) + ")");
         }
@@ -639,28 +642,6 @@ void setup()
       // To był planowany restart (np. z wykonajReset) - NIE liczz
       Serial.println("[BOOT_LOOP] Planned restart detected - not counting towards boot loop");
     }
-  }
-
-  if (isPlannedRestart)
-  {
-    Serial.println("[BOOT_LOOP] Manual/planned restart - clearing failure/backoff counters");
-    totalResets = 0;
-    nextResetDelay = FIVE_MINUTES_MS;
-    firstResetTime = 0;
-    lastResetTime = 0;
-    failCount = 0;
-    apModeAttempts = 0;
-    apModeBackoffUntil = 0;
-
-    config.totalResets = 0;
-    config.totalResetsEver = totalResetsEver;
-    config.failCount = 0;
-    config.nextResetDelay = FIVE_MINUTES_MS;
-    config.firstResetTime = 0;
-    config.lastResetTime = 0;
-    config.accumulatedFailureTime = 0;
-    config.noWiFiStartTime = 0;
-    saveConfig();
   }
 
   // Obsługa pamięci NOINIT (zachowanie liczników po restarcie bez zapisu do Flash)
@@ -692,35 +673,30 @@ void setup()
     }
   }
 
-  nextResetDelay = config.nextResetDelay;
-  firstResetTime = config.firstResetTime;
-  lastResetTime = config.lastResetTime;
-  failCount = config.failCount;
-  noWiFiStartTime = config.noWiFiStartTime;
-
-  // --- DODATEK: Oczekiwanie na przerwę bezpieczeństwa (Backoff) przy starcie ---
-  // Jeśli mamy zarejestrowane resety, to znaczy że jesteśmy w trakcie cyklu awarii.
-  // Jeśli nextResetDelay jest duże (np. 15 min), a my właśnie wstaliśmy,
-  // to znaczy że ruter był wyłączony, włączony i teraz musimy przeczekać okno ochronne.
-
-  if (totalResets > 0 && nextResetDelay > FIVE_MINUTES_MS)
+  // === SANITY CHECK: totalResetsEver ===
+  // Chronimy przed skorupowanymi/nieoczekiwanymi wartościami w pamięci NOINIT lub w config.json
+  if (totalResetsEver < 0 || totalResetsEver > 1000000)
   {
-    Serial.print("Wykryto cykl awarii. Czekam na koniec okna ochronnego: ");
-    Serial.print(nextResetDelay / 1000);
-    Serial.println(" sekund.");
-
-    // Miganie podczas okna ochronnego
-    elapsedMillis backoffTimer;
-    while (backoffTimer < nextResetDelay)
+    Serial.printf("[SETUP] Detected invalid totalResetsEver=%d — normalizing to stored config value=%d\n", totalResetsEver, config.totalResetsEver);
+    // Ustaw bezpieczną wartość (max 1_000_000), jeśli config ma sensowną wartość użyj jej
+    if (config.totalResetsEver >= 0 && config.totalResetsEver <= 1000000)
     {
-      ESP.wdtFeed();
-      delay(100); // Krótki delay w pętli - OK (pętla ma wyjście, karmi WDT)
-      if ((millis() / 1000) % 2 == 0)
-        ledBlue();
-      else
-        ledOK();
+      totalResetsEver = config.totalResetsEver;
     }
+    else
+    {
+      totalResetsEver = 0;
+    }
+    config.totalResetsEver = totalResetsEver;
+    saveConfig();
   }
+
+  nextResetDelay = config.nextResetDelay;
+  // Timestamps based on millis() cannot be reused after a restart.
+  firstResetTime = 0;
+  lastResetTime = totalResets > 0 ? millis() : 0;
+  failCount = 0;
+  noWiFiStartTime = 0;
 
   pinMode(config.pinRelay, OUTPUT);
   pinMode(config.pinRelayBackup, OUTPUT);
@@ -729,8 +705,8 @@ void setup()
   pinMode(config.pinBlue, OUTPUT);
   analogWriteRange(1023);                                                   // Ujednolicenie skali PWM
   pinMode(config.pinButton, INPUT_PULLUP);                                  // Przycisk z pull-up
-  digitalWrite(config.pinRelay, LOW);                                       // NC
-  digitalWrite(config.pinRelayBackup, config.relayActiveHigh ? LOW : HIGH); // Zabezpieczenie: backup wyłączony przy starcie
+  digitalWrite(config.pinRelay, config.relayActiveHigh ? LOW : HIGH);       // Przekaźnik główny wyłączony (router bezpieczny)
+  digitalWrite(config.pinRelayBackup, config.relayActiveHigh ? LOW : HIGH); // Backup wyłączony przy starcie
 
   // Włączenie Hardware Watchdog (8 sekund)
   ESP.wdtEnable(8000);
@@ -741,6 +717,12 @@ void setup()
   tzset();
   logEvent("Start systemu");
   odczytajTabliceZPliku(WIFI_CONFIG_FILES);
+  if (WiFi.getAutoConnect() && !WiFi.setAutoConnect(false))
+    Serial.println("[WIFI] Nie udalo sie wylaczyc automatycznego laczenia przy starcie");
+  WiFi.mode(WIFI_STA);
+  if (!WiFi.setAutoReconnect(false))
+    Serial.println("[WIFI] Nie udalo sie wylaczyc automatycznego ponawiania");
+  WiFi.disconnect(false, false);
   knownNetworksCount = liczbaZajetychMiejscTablicy(tablica, wielkoscTablicy);
   PolaczZWiFi(tablica, toggleBlue);
 
@@ -770,6 +752,7 @@ void setup()
 void loop()
 {
   ESP.wdtFeed();
+  serviceRouterReset();
 
   // Obsługa poleceń z Serial Monitor
   handleSerialCommands();
@@ -799,11 +782,10 @@ void loop()
     // Obsługa AP i web servera
     updateMDNS();
     server.handleClient();
-    handleButtonPress();
+    if (!routerResetInProgress)
+      handleButtonPress();
 
     statusMsg = "⚠️ SAFE MODE - Boot loop detected! Configure and reboot.";
-    logEvent("SAFE_MODE: Running - no internet tests, router locked");
-
     delay(100);
     return; // Pomiń resztę loop'a - nie testuj internetu, nie resetuj routera
   }
@@ -822,24 +804,108 @@ void loop()
     Serial.println("Symulacje wyłączone z powodu wygaśnięcia sesji.");
     logEvent("SYMULACJE WYLACZONE (Wygasniecie sesji)");
   }
+  if (routerResetInProgress)
+    return;
   handleButtonPress();
+  if (routerResetInProgress)
+    return;
+
+  if (WiFi.getMode() == WIFI_STA && WiFi.status() != WL_CONNECTED &&
+      liczbaWlaczonychSieci(tablica, wielkoscTablicy) == 0)
+  {
+    logEvent("Brak wlaczonych sieci WiFi - tryb konfiguracji");
+    uruchomAP();
+    uruchommDNS();
+  }
 
   // Obsługa trybów pracy
-  if (WiFi.getMode() == WIFI_AP)
+  if (WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_AP_STA)
   {
     // Tryb AP (Konfiguracyjny)
     ledBlue(); // Niebieska dioda dla trybu AP
+    internetAvailable = false;
     failCount = 0;
     statusMsg = "Tryb konfiguracyjny - brak internetu";
 
     // Sprawdź ile sieci jest zapisanych (czy to pierwsze uruchomienie)
     int currentKnown = liczbaZajetychMiejscTablicy(tablica, wielkoscTablicy);
+    int currentEnabled = liczbaWlaczonychSieci(tablica, wielkoscTablicy);
     knownNetworksCount = currentKnown;
 
-    // Pierwsze uruchomienie: brak zapisanych sieci -> brak odliczania i brak resetów
-    if (currentKnown == 0)
+    // --- BACKGROUND PROBE: jeśli AP włączone, okresowo próbuj NIEBLOKUJĄCO połączyć się z zapisaną siecią.
+    // Jeśli uda się połączyć i sprawdzInternet() zwróci true, wyłącz AP i zresetuj liczniki.
+    // (rotacja po tablica[] bez wywoływania blokującego PolaczZWiFi()).
+    static unsigned long _lastApProbe = 0;
+    const unsigned long AP_PROBE_INTERVAL_MS = 15000UL;
+    static int _apProbeIndex = 0;
+    if (currentEnabled > 0 && WiFi.status() != WL_CONNECTED &&
+        (millis() - _lastApProbe) >= AP_PROBE_INTERVAL_MS)
     {
-      statusMsg = "Tryb konfiguracyjny (pierwsze uruchomienie) - brak zapisanych sieci";
+      _lastApProbe = millis();
+      int idx = znajdzWlaczonaSiec(tablica, wielkoscTablicy,
+                                   config.backupNetworkActive ? 1 : 0, _apProbeIndex);
+
+      if (idx >= 0)
+      {
+        Serial.printf("[AP] Probe: trying non-blocking connect to '%s' (idx=%d)\n", tablica[idx].ssid.c_str(), idx);
+        logEvent(String("AP probe -> ") + tablica[idx].ssid);
+        // Nie blokujemy — włączamy STA obok AP i wywołujemy WiFi.begin() (połączenie będzie sprawdzane w kolejnych pętlach)
+        WiFi.mode(WIFI_AP_STA);
+        WiFi.begin(tablica[idx].ssid.c_str(), tablica[idx].pass.c_str());
+        _apProbeIndex = (idx + 1) % wielkoscTablicy;
+      }
+    }
+
+    // Jeśli udało się połączyć w trybie STA (nawet przy aktywnym AP), sprawdź Internet i przejdź do normalnej pracy
+    static bool apWasConnected = false;
+    static unsigned long lastApInternetCheck = 0;
+    bool apConnected = WiFi.status() == WL_CONNECTED;
+    bool checkApInternet = apConnected &&
+                           (!apWasConnected || millis() - lastApInternetCheck >= config.pingInterval);
+    apWasConnected = apConnected;
+    if (checkApInternet)
+    {
+      lastApInternetCheck = millis();
+      if (sprawdzInternet())
+      {
+        Serial.println("[AP] Internet returned while in AP — disabling AP and resetting counters");
+        logEvent("AP -> Internet recovered while AP; disabling AP and resetting counters");
+
+        // Wyłącz AP i przełącz na STA-only
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+
+        // Zresetuj liczniki awarii aby przyszłe problemy zaczęły od nowa
+        totalResets = 0;
+        config.totalResets = 0;
+        nextResetDelay = FIVE_MINUTES_MS;
+        config.nextResetDelay = FIVE_MINUTES_MS;
+        firstResetTime = 0;
+        config.firstResetTime = 0;
+        lastResetTime = 0;
+        config.lastResetTime = 0;
+        failCount = 0;
+        internetAvailable = true;
+        config.failCount = 0;
+        apModeAttempts = 0;
+        apModeStartTime = 0;
+        providerFailureNotified = false;
+        saveConfig();
+
+        // Odśwież czas i wymuś natychmiastowy ping/LED
+        syncTimeOnStartup();
+        lastPingTime = 0;
+        statusMsg = "Internet OK (recovered while AP)";
+        apWasConnected = false;
+        return;
+      }
+    }
+
+    // Pierwsze uruchomienie: brak zapisanych sieci -> brak odliczania i brak resetów
+    if (currentEnabled == 0)
+    {
+      statusMsg = currentKnown == 0 ? "Tryb konfiguracyjny - brak zapisanych sieci" :
+                                     "Tryb konfiguracyjny - wszystkie sieci WiFi wyłączone";
       apModeAttempts = 0;
       apModeStartTime = 0;
 
@@ -905,7 +971,8 @@ void loop()
 
       // Jeśli po apMaxAttempts próbach, zresetuj router i przejdź w backoff
       // Domyślnie: apMaxAttempts=4, apConfigTimeout=10 min -> 4 próby = 40 minut
-      if (apModeAttempts >= config.apMaxAttempts)
+      if (apModeAttempts >= config.apMaxAttempts &&
+          (WiFi.status() != WL_CONNECTED || !sprawdzInternet()))
       {
         Serial.println("RESET ROUTERA - AP mode nie zakonczyl sie po " + String(config.apMaxAttempts) + " probach");
         logEvent("RESET ROUTERA - AP mode trwa zbyt dlugo (" + String(config.apMaxAttempts) + "+ probe), backoff: " + String(config.apBackoffMs / 60000) + "min");
@@ -915,8 +982,8 @@ void loop()
         lastAPCheckTime = millis();                         // Zapamiętaj czas
 
         // Importuj zmienne z watchdog.cpp
-        extern void wykonajReset();
-        wykonajReset();
+        extern void requestReset(const char *reason);
+        requestReset("apModeTimeout");
       }
     }
   }

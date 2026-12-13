@@ -105,7 +105,7 @@ String validateAllConfigParams(
     int pingInterval, int failLimit, int providerFailureLimit,
     int autoResetCountersHours, int maxPingMs, int lagRetries,
     int bootLoopWindowSeconds, int apMaxAttempts, int routerOffTime,
-    int baseBootTime, int noWiFiTimeout, bool intermittentMode,
+    int baseBootTime, int noWiFiTimeout, int noWiFiInitialTimeout, bool intermittentMode,
     int awakeWindowMs, int sleepWindowMs, const String &host1,
     const String &host2, const String &gatewayOverride, bool useGatewayOverride,
     const String &adminUser, const String &adminPass, int maxTotalResetsEver)
@@ -137,6 +137,9 @@ String validateAllConfigParams(
     Serial.println(F("\n[WALIDACJA] 4️⃣ WiFi/AP:"));
     Serial.print(F("  • noWiFiTimeout: "));
     Serial.print(noWiFiTimeout);
+    Serial.println(F(" ms"));
+    Serial.print(F("  • noWiFiInitialTimeout: "));
+    Serial.print(noWiFiInitialTimeout);
     Serial.println(F(" ms"));
     Serial.print(F("  • apMaxAttempts: "));
     Serial.println(apMaxAttempts);
@@ -248,6 +251,25 @@ String validateAllConfigParams(
         return result.errorMsg;
     }
     Serial.println(F("✅ Timeout WiFi: OK"));
+
+    result = validatePositiveInt(noWiFiInitialTimeout, "Timeout WiFi początkowy");
+    if (!result.valid)
+    {
+        Serial.print(F("❌ BŁĄD: "));
+        Serial.println(result.errorMsg);
+        return result.errorMsg;
+    }
+    Serial.println(F("✅ Timeout WiFi początkowy: OK"));
+
+    // Ensure initial timeout is not greater than main timeout
+    result = validateGreaterOrEqual(noWiFiTimeout, noWiFiInitialTimeout, "Czas oczekiwania WiFi", "Czas początkowy WiFi");
+    if (!result.valid)
+    {
+        Serial.print(F("❌ BŁĄD: "));
+        Serial.println(result.errorMsg);
+        return result.errorMsg;
+    }
+    Serial.println(F("✅ Relacja timeoutów: OK (main >= initial)"));
 
     result = validatePositiveInt(apMaxAttempts, "Maksymalna liczba prób AP");
     if (!result.valid)

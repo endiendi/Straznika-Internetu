@@ -21,7 +21,8 @@ struct WiFiNetwork
 {
     String ssid;
     String pass;
-    int networkType; // 0 = główna (primary), 1 = rezerwowa (backup)
+    int networkType = 0; // 0 = główna (primary), 1 = rezerwowa (backup)
+    bool enabled = true;
 };
 
 #ifndef WIELKOSC_TABLICY
@@ -39,12 +40,14 @@ extern const char *WIFI_CONFIG_FILES;
 
 void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)() = nullptr, int filterNetworkType = -1); // Łączy z siecią WIFI. filterNetworkType: -1=wszystkie, 0=główne, 1=rezerwowe
 // void zapiszDoTablicy(const String &ssid, const String &pass);
-void zapiszTabliceDoPliku(const char *nazwaPliku, WiFiNetwork sieci[]);
+bool zapiszTabliceDoPliku(const char *nazwaPliku, WiFiNetwork sieci[]);
 void trim(String &str);
 void odczytajTabliceZPliku(const char *nazwaPliku);
 int liczbaZajetychMiejscTablicy(WiFiNetwork sieci[], int maxSize); // Podaje ilość zajętych miejsc w tablicy
+int liczbaWlaczonychSieci(const WiFiNetwork sieci[], int maxSize);
+int znajdzWlaczonaSiec(const WiFiNetwork sieci[], int maxSize, int networkType, int startIndex = 0);
 void uruchomAP();
-void uaktualnijTablicePlik(const String &ssid, const String &pass, int networkType = 0); // zapisuje do tablicy a potem do pliku
+bool uaktualnijTablicePlik(const String &ssid, const String &pass, int networkType = 0); // zapisuje do tablicy a potem do pliku
 void wyczyscPlik(const char *nazwaPliku);                                                // Czyści tablicę a potem dane z pliku
 void wyczyscTablice(WiFiNetwork sieci[], int wielkoscTablicy);
 bool initLittleFS(); // Inicjalizacja obsługi plików potszebne do zapizu danych do pliku wywołanie w setup

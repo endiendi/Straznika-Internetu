@@ -430,7 +430,7 @@ function convertUnit(id) {
 }
 function setGlobalUnit(unit) {
     // Zmień jednostki we wszystkich fieldach
-    var fieldIds = ['pingInterval', 'routerOffTime', 'baseBootTime', 'noWiFiTimeout', 'apConfigTimeout', 'awakeWindowMs', 'sleepWindowMs', 'maxPingMs', 'apBackoffMs', 'dhcpTimeoutMs'];
+    var fieldIds = ['pingInterval', 'routerOffTime', 'baseBootTime', 'noWiFiTimeout', 'noWiFiInitialTimeout', 'apConfigTimeout', 'awakeWindowMs', 'sleepWindowMs', 'maxPingMs', 'apBackoffMs', 'dhcpTimeoutMs'];
     fieldIds.forEach(id => {
         var unitEl = document.getElementById(id + '_unit');
         if (unitEl) {
