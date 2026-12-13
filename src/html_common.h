@@ -74,6 +74,25 @@ h1 {
     padding-bottom: 5px;
     color: var(--fg);
 }
+.config-group {
+    margin: 12px 0;
+    border: 1px solid var(--brd);
+    border-radius: 6px;
+    background: var(--card);
+}
+.config-group summary {
+    padding: 14px;
+    cursor: pointer;
+    font-weight: bold;
+    background: var(--inp);
+    border-radius: 6px;
+}
+.config-group[open] summary {
+    border-bottom: 1px solid var(--brd);
+}
+.config-group-content {
+    padding: 4px 14px 14px;
+}
 h3 {
     border-bottom: 2px solid #007bff;
     padding-bottom: 5px;
@@ -168,6 +187,14 @@ button:hover {
     font-size: 18px;
     color: var(--fg);
 }
+.brightness-control {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.brightness-control input {
+    flex: 1;
+}
 .switch-wrap {
     display: flex;
     justify-content: flex-end;
@@ -234,11 +261,6 @@ input:checked + .slider:before {
 .btn-grey { background:#6c757d; color:#fff; }
 .btn-lg { padding:12px 30px; font-size:1.1em; }
 .btn-wide { padding:12px 26px; }
-.fab-wrapper { position:relative; display:inline-block; }
-.fab { position:fixed; bottom:18px; right:max(18px, calc((100vw - 800px)/2 + 18px)); border-radius:999px; padding:12px 18px; box-shadow:0 6px 16px rgba(0,0,0,0.25); display:inline-flex; align-items:center; gap:8px; z-index:9999; opacity:0; pointer-events:none; transform:translateY(10px); transition:opacity .2s, transform .2s; }
-.fab.show { opacity:1; pointer-events:auto; transform:translateY(0); }
-.dirty-badge { position:absolute; top:-6px; right:-6px; width:14px; height:14px; background:#ff6b6b; border-radius:50%; opacity:0; transform:scale(0.5); transition:opacity .2s, transform .2s; box-shadow:0 2px 6px rgba(0,0,0,0.25); }
-.fab.show .dirty-badge { opacity:1; transform:scale(1); }
 .toast { position:fixed; top:12px; right:12px; z-index:9999; padding:10px 14px; border-radius:6px; box-shadow:0 6px 16px rgba(0,0,0,0.25); border:1px solid var(--brd); opacity:1; transition:opacity .4s ease, transform .4s ease; }
 .toast.hide { opacity:0; transform:translateY(-8px); }
 .toast-success { background:#0b5137; color:#d1fae5; border-color:#34d399; }
@@ -300,70 +322,6 @@ input:checked + .slider:before {
     visibility: visible;
     opacity: 1;
 }
-/* Accordion styles */
-.accordion {
-    background-color: var(--card);
-    border: 1px solid var(--brd);
-    border-radius: 6px;
-    margin-bottom: 10px;
-    overflow: hidden;
-}
-.accordion summary {
-    padding: 12px 15px;
-    cursor: pointer;
-    background-color: var(--inp);
-    color: var(--fg);
-    font-size: 1.05em;
-    user-select: none;
-    transition: background-color 0.2s;
-    list-style-position: inside;
-}
-.accordion summary:hover {
-    background-color: var(--btn);
-    color: white;
-}
-.accordion[open] summary {
-    background-color: #007bff;
-    color: white;
-    border-bottom: 1px solid var(--brd);
-}
-.accordion-content {
-    padding: 15px;
-    background-color: var(--card);
-}
-.tab-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 12px 0 16px;
-}
-.tab-button {
-    flex: 1 1 160px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--brd);
-    background: var(--inp);
-    color: var(--fg);
-    border-radius: 6px;
-    cursor: pointer;
-    transition: background-color 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s;
-}
-.tab-button:hover {
-    border-color: var(--btn);
-    box-shadow: 0 2px 6px rgba(0,0,0,0.12);
-}
-.tab-button.active {
-    background: var(--btn);
-    border-color: var(--btn);
-    color: white;
-    box-shadow: 0 3px 10px rgba(0,0,0,0.15);
-}
-.tab-panel {
-    margin-bottom: 14px;
-}
 .box {
     border: 1px solid #ccc;
     padding: 20px;
@@ -408,8 +366,6 @@ function updateHidden(id) {
     document.getElementById(id).value = Math.round(disp * unit);
 }
 function initTimeField(id, valMs) {
-    console.log('[JS] initTimeField(' + id + ', ' + valMs + ' ms)');
-    
     var unit = 1;
     if (valMs > 0) {
         if (valMs % 60000 == 0) unit = 60000;
@@ -418,31 +374,11 @@ function initTimeField(id, valMs) {
     document.getElementById(id + '_unit').value = unit;
     document.getElementById(id + '_disp').value = valMs / unit;
     document.getElementById(id).value = valMs;
-    
-    console.log('[JS] ' + id + '_disp = ' + (valMs / unit) + ', unit = ' + unit);
 }
 function convertUnit(id) {
     var valMs = document.getElementById(id).value;
     var unit = document.getElementById(id + '_unit').value;
-    var newDisp = valMs / unit;
-    if (newDisp % 1 !== 0) newDisp = parseFloat(newDisp.toFixed(2));
-    document.getElementById(id + '_disp').value = newDisp;
-}
-function setGlobalUnit(unit) {
-    // Zmień jednostki we wszystkich fieldach
-    var fieldIds = ['pingInterval', 'routerOffTime', 'baseBootTime', 'noWiFiTimeout', 'noWiFiInitialTimeout', 'apConfigTimeout', 'awakeWindowMs', 'sleepWindowMs', 'maxPingMs', 'apBackoffMs', 'dhcpTimeoutMs'];
-    fieldIds.forEach(id => {
-        var unitEl = document.getElementById(id + '_unit');
-        if (unitEl) {
-            unitEl.value = unit;
-            convertUnit(id);
-        }
-    });
-    // Zapisz wybraną jednostkę w ukrytym polu
-    var globalUnitInput = document.getElementById('globalUnitValue');
-    if (globalUnitInput) {
-        globalUnitInput.value = unit;
-    }
+    document.getElementById(id + '_disp').value = valMs / unit;
 }
 function showSaveNotice() {
     const params = new URLSearchParams(window.location.search);
@@ -463,63 +399,17 @@ function showToast(message, type='info') {
         setTimeout(() => toast.remove(), 450);
     }, 1800);
 }
-function validateSleepTimes() {
-    // Walidacja czasów uśpienia: min 5 min, max 60 min
-    const SLEEP_MIN_MS = 5 * 60 * 1000;      // 5 minut
-    const SLEEP_MAX_MS = 60 * 60 * 1000;     // 60 minut
-    const sleepField = document.getElementById('sleepWindowMs');
-    const sleepDispField = document.getElementById('sleepWindowMs_disp');
-    const sleepUnitField = document.getElementById('sleepWindowMs_unit');
-    
-    if (!sleepField || !sleepDispField || !sleepUnitField) return;
-    
-    let valMs = parseInt(sleepField.value) || 0;
-    let currentUnit = parseInt(sleepUnitField.value);
-    
-    // Sprawdzenie limitów
-    if (valMs < SLEEP_MIN_MS) {
-        sleepField.value = SLEEP_MIN_MS;
-        sleepDispField.value = (SLEEP_MIN_MS / currentUnit).toFixed(currentUnit >= 60000 ? 1 : (currentUnit >= 1000 ? 0 : 0));
-        
-        let unitName = currentUnit >= 60000 ? 'min' : (currentUnit >= 1000 ? 's' : 'ms');
-        let displayValue = (SLEEP_MIN_MS / currentUnit).toFixed(1);
-        showToast('⚠️ Minimalny czas uśpienia to 5 minut (' + displayValue + ' ' + unitName + ')', 'warning');
-    } else if (valMs > SLEEP_MAX_MS) {
-        sleepField.value = SLEEP_MAX_MS;
-        sleepDispField.value = (SLEEP_MAX_MS / currentUnit).toFixed(currentUnit >= 60000 ? 1 : (currentUnit >= 1000 ? 0 : 0));
-        
-        let unitName = currentUnit >= 60000 ? 'min' : (currentUnit >= 1000 ? 's' : 'ms');
-        let displayValue = (SLEEP_MAX_MS / currentUnit).toFixed(1);
-        showToast('⚠️ Maksymalny czas uśpienia to 60 minut (' + displayValue + ' ' + unitName + ')', 'warning');
-    }
-}
 function toggleTheme(checked) {
     document.documentElement.setAttribute('data-theme', checked ? 'dark' : 'light');
-    localStorage.setItem('theme', checked ? 'dark' : 'light');
 }
 function initTheme() {
     var checkbox = document.getElementById('themeSwitch');
     if (!checkbox) return;
-    var isConfigPage = (checkbox.getAttribute('form') === 'configForm');
-    if (isConfigPage) {
-        var isDark = checkbox.checked;
-        document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
-        localStorage.setItem('theme', isDark ? 'dark' : 'light');
-    } else {
-        var savedTheme = localStorage.getItem('theme');
-        if (savedTheme) {
-            var isDark = (savedTheme === 'dark');
-            document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
-            checkbox.checked = isDark;
-        } else {
-            var isDark = checkbox.checked;
-            document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
-            localStorage.setItem('theme', isDark ? 'dark' : 'light');
-        }
-    }
+    toggleTheme(checkbox.checked);
 }
 function togglePassword(id) {
     var x = document.getElementById(id);
+    if (!x) return;
     var btn = x.parentElement.querySelector('button');
     x.type = (x.type === "password") ? "text" : "password";
     if (btn) {
@@ -532,42 +422,22 @@ function togglePassword(id) {
         }
     }
 }
-function updateBrightness(value) {
-    document.getElementById('ledBrightnessVal').textContent = value;
-    fetch('/setbrightness?val=' + value);
-}
-
-// Accordion - zamykaj poprzednio otwartą zakładkę gdy otworzy się nowa
-document.addEventListener('DOMContentLoaded', function() {
-    const accordions = document.querySelectorAll('.accordion, .section.accordion');
-    accordions.forEach(accordion => {
-        const summary = accordion.querySelector('summary');
-        if (summary) {
-            summary.addEventListener('click', function() {
-                const wasOpen = accordion.hasAttribute('open');
-                const container = accordion.parentElement || accordion;
-                const allAccordions = container.querySelectorAll('.accordion, .section.accordion');
-                allAccordions.forEach(other => {
-                    if (other !== accordion) {
-                        other.removeAttribute('open');
-                    }
-                });
-                // Przewiń do otwartej sekcji (po krótkim opóźnieniu aby accordion się rozwinął)
-                if (!wasOpen) {
-                    setTimeout(() => {
-                        accordion.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }, 100);
-                }
-            });
-        }
-    });
-});
 </script>
 )rawliteral";
 
 // ============================================================================
 // FUNKCJE POMOCNICZE DO GENEROWANIA HTML
 // ============================================================================
+
+inline String escapeHtml(String value)
+{
+    value.replace("&", "&amp;");
+    value.replace("<", "&lt;");
+    value.replace(">", "&gt;");
+    value.replace("\"", "&quot;");
+    value.replace("'", "&#39;");
+    return value;
+}
 
 // Generuje inline script ustawiający motyw na podstawie config.darkMode
 inline String getThemeScript(bool darkMode)
@@ -603,7 +473,7 @@ inline void sendHtmlHeader(ESP8266WebServer &server, const char *title, bool dar
 }
 
 // Generuje kompletną stronę błędu z motywem
-inline void sendErrorPage(ESP8266WebServer &server, const char *title, const char *message, const char *backLink, const char *backText, bool darkMode)
+inline void sendErrorPage(ESP8266WebServer &server, const char *title, const char *message, const char *backLink, const char *backText, bool darkMode, int status = 400)
 {
     String html = F("<!DOCTYPE html><html><head>");
     html += F("<meta charset='UTF-8'>");
@@ -637,7 +507,7 @@ inline void sendErrorPage(ESP8266WebServer &server, const char *title, const cha
     html += F("</a>");
     html += F("</div></body></html>");
 
-    server.send(200, "text/html; charset=utf-8", html);
+    server.send(status, "text/html; charset=utf-8", html);
 }
 
 // Generuje kompletną stronę sukcesu z motywem

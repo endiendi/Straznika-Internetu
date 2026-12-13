@@ -10,12 +10,11 @@ Urządzenie oparte na układzie ESP8266, którego zadaniem jest monitorowanie st
     przed kolejnym automatycznym resetem stosuje przerwę. Panel działa, o ile połączenie
     z urządzeniem jest dostępne (np. przez osobną sieć lub AP).
 *   **Panel WWW**: Konfiguracja parametrów, podgląd statusu i logów zdarzeń przez przeglądarkę.
-*   **Sieć Rezerwowa (v1.1.2+)**: Automatyczne przełączenie na drugi router/hotspot w przypadku wyczerpania prób naprawy sieci głównej (domyślnie drugi przekaźnik D2).
-*   **Inteligentne zarządzanie**:
-    *   Wykrywanie wysokiego pingu (lagów).
-    *   Mechanizm "Backoff" – wydłużanie czasu między resetami w przypadku długotrwałej awarii.
-    *   Zabezpieczenie przed pętlą resetów (limit resetów dla awarii dostawcy).
-    *   Auto-reset liczników po upłynięciu czasu awaryjności (czysta karta).
+*   **Sieć rezerwowa**: Opcjonalne przełączenie na drugi router/hotspot (domyślnie drugi przekaźnik D2).
+*   **Długa awaria**: Kolejne automatyczne resety głównego routera są ponawiane bezterminowo, nie częściej niż co 30 minut od przywrócenia zasilania.
+
+Monitorowanie wysokiego pingu, zaplanowane resety i tryb uśpienia zostały usunięte. Stare pola tych funkcji w zapisanej konfiguracji są ignorowane.
+Po restarcie ESP odstęp między resetami nie może być dokładnie odtworzony bez działającego zegara. Pięć kolejnych awarii ESP bez 20 minut stabilnej pracy uruchamia tryb bezpieczny: AP działa, ale automatyczne resety routera są wstrzymane do restartu ESP.
 
 ## Schemat połączeń (Wiring)
 
@@ -23,11 +22,11 @@ Urządzenie wykorzystuje następujące piny (domyślna konfiguracja dla ESP8266 
 
 | Element | Pin ESP | Opis |
 | :--- | :--- | :--- |
-| **Przekaźnik (Relay główny)** | **D1** (GPIO 5) | Steruje zasilaniem routera głównego. Stan wysoki (HIGH) aktywuje przekaźnik (odcina zasilanie). Podłącz router przez styki NC (Normally Closed). |
-| **Przekaźnik (Relay backup)** | **D2** (GPIO 4) | *(Opcjonalnie, v1.1.2+)* Steruje zasilaniem routera rezerwowego/hotspotu. Włącza się automatycznie gdy główna sieć zawiedzie. |
+| **Przekaźnik główny** | **D1** (GPIO 5) | Odcina zasilanie routera na czas resetu. Aktywny poziom zależy od `relayActiveHigh` i modułu przekaźnika. |
+| **Przekaźnik backup** | **D2** (GPIO 4) | Opcjonalnie zasila router rezerwowy; pozostaje aktywny podczas korzystania z backupu i sprawdzania powrotu głównej sieci. |
 | **Dioda Czerwona** | **D6** (GPIO 12) | Sygnalizuje błąd połączenia lub trwający reset. |
 | **Dioda Zielona** | **D7** (GPIO 13) | Sygnalizuje poprawne połączenie z internetem. |
-| **Dioda Niebieska** | **D8** (GPIO 15) | Sygnalizuje tryb konfiguracji (AP), stan oczekiwania (Backoff) lub pracę na sieci rezerwowej. |
+| **Dioda Niebieska** | **D8** (GPIO 15) | Sygnalizuje próby połączenia podczas uruchamiania. |
 | **Przycisk** | **D5** (GPIO 14) | Przycisk sterujący (zwiera do masy/GND). Programowo włączony wewnętrzny rezystor pull-up, więc zewnętrzny nie jest wymagany. |
 
 > **Uwaga:** Można zastosować diodę RGB (wspólna katoda/GND) podłączając odpowiednie piny R, G, B do wyjść D6, D7, D8. Pamiętaj o zastosowaniu rezystorów ograniczających prąd (np. 220Ω - 330Ω) na każdej linii sygnałowej diody.
@@ -36,12 +35,13 @@ Urządzenie wykorzystuje następujące piny (domyślna konfiguracja dla ESP8266 
 
 *   🟢 **Zielona**: Internet działa poprawnie (z sieci głównej lub rezerwowej).
 *   🔴 **Czerwona**: Wykryto błąd połączenia, trwa procedura resetu lub router jest wyłączony.
-*   🔵 **Niebieska**: Urządzenie znajduje się w trybie punktu dostępowego (AP) i czeka na konfigurację LUB trwa okres karencji po włączeniu zasilania (oczekiwanie na ustabilizowanie sieci) LUB praca na sieci rezerwowej.
+*   🔵 **Niebieska**: Sygnalizuje próby połączenia podczas uruchamiania.
 
 ## Obsługa przycisku
 
-1.  **Krótkie naciśnięcie**: Przełącza urządzenie w tryb konfiguracji ręcznej. Uruchamia punkt dostępowy WiFi (AP), umożliwiając zmianę ustawień, jeśli np. zmieniono hasło do domowego WiFi.
-2.  **Długie naciśnięcie (> 10 sekund)**: Przywraca ustawienia fabryczne. Kasuje konfigurację WiFi oraz ustawienia aplikacji i restartuje układ.
+1.  **Krótkie naciśnięcie**: Resetuje główny router.
+2.  **3–10 sekund**: Uruchamia punkt dostępowy konfiguracji.
+3.  **Ponad 10 sekund**: Usuwa konfigurację i przywraca ustawienia fabryczne.
 
 ## Instalacja i Konfiguracja
 
@@ -58,14 +58,17 @@ Domyślne dane dostępowe do panelu:
 
 ### 3. Konfiguracja w panelu
 W zakładce "Konfiguracja":
+*   Ustawienia są podzielone na rozwijane sekcje. Zmiany we wszystkich sekcjach zapisuje wspólny przycisk.
 *   **Sieci WiFi**: Wpisz nazwę (SSID) i hasło swojej sieci domowej, a następnie kliknij "Dodaj sieć".
     - Możesz oznaczyć sieć jako **Główna** (Primary) lub **Rezerwowa** (Backup) – rezerwowe włączają się gdy główna zawiedzie.
     - Na liście zapisanych sieci można wyłączyć lub ponownie włączyć sieć bez usuwania hasła. Wyłączona sieć jest pomijana przy następnym łączeniu; bieżące połączenie nie jest przerywane. Gdy nie ma włączonych sieci i Wi-Fi jest rozłączone, urządzenie uruchamia AP konfiguracyjne.
     - Starsze wersje firmware nie uwzględniają stanu włączenia i mogą próbować łączyć się z wyłączonymi sieciami.
 *   **Parametry aplikacji**: Dostosuj czasy pingowania, limity błędów oraz czasy resetu routera.
+*   **Wygląd**: Tryb ciemny zapisany w konfiguracji dotyczy całego panelu. Przełącznik na stronie statusu zmienia tylko jej bieżący wygląd.
+*   **Diody LED**: Sekcja pokazuje aktualny kolor oraz legendę. Suwak pozwala sprawdzić jasność na żywo; ustawienie utrwala wspólny przycisk zapisu konfiguracji.
 *   **Sieć Rezerwowa** (v1.1.2+): 
     - Włącz opcję "Sieć rezerwowa" jeśli posiadasz drugi router/hotspot.
-    - Ustaw pin przekaźnika drugiego routera (domyślnie D2 – bezpieczny na starcie).
+    - Ustaw pin przekaźnika drugiego routera (domyślnie D2 / GPIO 4).
     - Skonfiguruj próg włączenia backupu (liczba błędów) i interwał powrotu do głównej.
 Po zapisaniu konfiguracji urządzenie spróbuje połączyć się z Twoją siecią. Jeśli się uda, dioda zmieni kolor na zielony (po udanym pingu).
 
@@ -92,16 +95,12 @@ Jeśli posiadasz drugi router lub hotspot:
    - Ustaw parametry (próg włączenia, interwał powrotu).
 
 **Jak to działa:**
-- Jeśli główna sieć zawiedzie i wszystkie procedury naprawy (resety, backoff, AP) się wyczerpią:
-    - Włączy się drugi router (relay D2 → ON)
-    - Po 150 sekund czekania (grace period) – urządzenie połączy się z siecią rezerwową
-    - Co 10 minut będzie próbować powrotu do głównej
-    - Jeśli główna wróci → automatyczny powrót, relay D2 → OFF
+- Po skonfigurowanej liczbie nieudanych kontroli sieci głównej strażnik włącza drugi przekaźnik i próbuje połączyć się z siecią rezerwową.
+- Okresowo próbuje sieci głównej, pozostawiając zasilanie rezerwowego routera włączone. Wyłączy je dopiero po potwierdzeniu internetu w sieci głównej.
+- Gdy próba powrotu się nie powiedzie, wraca do sieci rezerwowej i w razie potrzeby ponawia reset głównego routera, z zachowaniem 30-minutowej przerwy.
+- Punkt AP może działać równocześnie z próbami połączenia. Bez zapisanej, włączonej sieci strażnik pozostaje w AP i nie resetuje routera.
 
-**Bezpieczeństwo:**
-- Backup NIE tworzy AP (wymaga automatycznego działania)
-- W trybie backup ignorowane są inne sieci WiFi
-- Po `autoResetCountersHours` (np. 12h) – system się resetuje i powraca do głównej
+> **Przed podłączeniem routerów:** sprawdź moduły i polaryzację obu przekaźników przy odłączonych routerach. Stan wyjść podczas startu ESP zależy również od sprzętu; sam program nie gwarantuje bezpiecznego poziomu przed uruchomieniem firmware.
 
 ## Aktualizacja oprogramowania (OTA)
 

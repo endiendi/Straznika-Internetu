@@ -13,6 +13,14 @@ inline bool wifiReconnectDue(bool physicallyConnected, uint32_t now, uint32_t la
     return !physicallyConnected && static_cast<uint32_t>(now - lastAttempt) >= interval;
 }
 
+inline bool failureRequiresReset(bool connected, bool wifiMissing, uint32_t now,
+                                 uint32_t missingSince, uint32_t wifiTimeout,
+                                 int failures, int failureLimit)
+{
+    return connected ? failures >= failureLimit
+                     : wifiMissing && static_cast<uint32_t>(now - missingSince) >= wifiTimeout;
+}
+
 inline uint32_t resetCooldownRemaining(uint32_t now, uint32_t restoredAt, uint32_t delay, int resetCount)
 {
     if (resetCount <= 0)

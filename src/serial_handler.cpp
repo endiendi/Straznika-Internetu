@@ -47,7 +47,7 @@ static bool checkAccessPermission()
 {
 #if SERIAL_HANDLER_ONLY_IN_AP == 1
     // Dostęp tylko w AP mode
-    if (WiFi.getMode() != WIFI_AP)
+    if (WiFi.getMode() != WIFI_AP && WiFi.getMode() != WIFI_AP_STA)
     {
         Serial.println(F("❌ Błąd: Polecenia Serial są dostępne TYLKO w trybie AP (Access Point)"));
         logEvent("Serial: Próba dostępu poza trybem AP");
@@ -308,7 +308,8 @@ void handleSerialCommands()
         Serial.print(F("Status: "));
         Serial.println(statusMsg);
         Serial.print(F("Tryb: "));
-        Serial.print(WiFi.getMode() == WIFI_AP ? F("AP (Konfiguracyjny)") : F("STA (Normalny)"));
+        Serial.print(WiFi.getMode() == WIFI_AP_STA ? F("AP+STA") :
+                     WiFi.getMode() == WIFI_AP ? F("AP (Konfiguracyjny)") : F("STA (Normalny)"));
         Serial.print(F(" | Autoryzacja: "));
         Serial.println(isSessionValid() ? F("✅ WAŻNA") : F("❌ BRAK"));
     }

@@ -36,16 +36,8 @@ bool initLittleFS()
     // Dla ESP8266 najpierw próbujemy zamontować LittleFS
     if (!LittleFS.begin())
     {
-        Serial.println("Błąd inicjalizacji LittleFS. Formatowanie...");
-        if (LittleFS.format() && LittleFS.begin())
-        {
-            Serial.println("LittleFS sformatowany i gotowy do użycia.");
-        }
-        else
-        {
-            Serial.println("Nie udało się zainicjalizować LittleFS.");
-            return false;
-        }
+        Serial.println("Nie udało się zainicjalizować LittleFS. Dane nie zostały sformatowane.");
+        return false;
     }
 #else
 #error "Platforma nieobsługiwana!"
@@ -96,7 +88,7 @@ void uruchomAP()
 {
     // Jeśli nie udało się połączyć z żadną siecią, uruchamiamy punkt AP
     Serial.println("Nie udało się połączyć z żadną siecią. Uruchamiam punkt AP.");
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WiFi.getMode() == WIFI_AP ? WIFI_AP : WIFI_AP_STA);
     WiFi.softAP("ESP8266_Config");
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
     Serial.print("Punkt AP uruchomiony. Adres IP: ");
@@ -152,7 +144,7 @@ void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)(), int filterNetworkTyp
             }
             if (WiFi.status() == WL_CONNECTED)
             {
-                Serial.printf("\nDane sieci z którą się połączyło ssid %s hasło %s \n", ssid, password);
+                Serial.println("\nPołączono z zapisaną siecią.");
                 if (!uaktualnijTablicePlik(ssid, password, sieci[i].networkType))
                     Serial.println("[WIFI] Nie udalo sie zapisac kolejnosci sieci");
                 // zapiszDoTablicy(ssid, password);

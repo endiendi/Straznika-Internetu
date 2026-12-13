@@ -14,7 +14,6 @@ void handleLogout();
 void handleSaveConfig();
 void handleReset();
 void handleManualReset();
-void handleConfig();
 void handleClearLogs();
 void handleAddWiFi();
 void handleRemoveWiFi();
@@ -24,7 +23,6 @@ void handleUpdateResult();
 void handleUpdateUpload();
 void handleSimPingFail();
 void handleSimNoWiFi();
-void handleSimHighPing();
 void handleStopSim();
 void handleNotFound();
 void handleSetBrightness();
@@ -33,6 +31,10 @@ void handleSaveBrightness();
 // Funkcje LED z main.cpp
 extern void setLed(bool rOn, bool gOn, bool bOn);
 extern int ledBrightness();
+extern int effectiveLedBrightness();
+extern const char *currentLedColor();
+extern void setLedBrightnessPreview(int value);
+extern void clearLedBrightnessPreview();
 extern void refreshLed();
 
 #endif

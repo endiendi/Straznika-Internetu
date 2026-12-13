@@ -19,7 +19,7 @@ String generateTimeInput(const String &fieldName, int value, const String &label
     html += F("<div class='time-group'>");
     html += F("<input type='number' id='");
     html += fieldName;
-    html += F("_disp' step='0.1' min='0' oninput=\"updateHidden('");
+    html += F("_disp' step='any' min='0' required oninput=\"updateHidden('");
     html += fieldName;
     html += F("')\" value='");
     html += value;
@@ -29,46 +29,6 @@ String generateTimeInput(const String &fieldName, int value, const String &label
     html += F("_unit' class='unit-select' onchange=\"convertUnit('");
     html += fieldName;
     html += F("')\">");
-    html += F("<option value='1'>ms</option>");
-    html += F("<option value='1000'>s</option>");
-    html += F("<option value='60000'>min</option>");
-    html += F("</select>");
-    html += F("</div>");
-    html += F("<input type='hidden' id='");
-    html += fieldName;
-    html += F("' name='");
-    html += fieldName;
-    html += F("' value='");
-    html += value;
-    html += F("'>");
-    return html;
-}
-
-/// Generuje pole czasu z dodatkową walidacją JavaScript
-String generateTimeInputWithValidation(const String &fieldName, int value, const String &label, const String &onchange)
-{
-    String html = F("<label for='");
-    html += fieldName;
-    html += F("' style='margin-top:10px;'>");
-    html += label;
-    html += F(": <span style='color:#c00; font-weight:bold;'>*</span></label>");
-    html += F("<div class='time-group'>");
-    html += F("<input type='number' id='");
-    html += fieldName;
-    html += F("_disp' step='0.1' min='0' oninput=\"updateHidden('");
-    html += fieldName;
-    html += F("'); ");
-    html += onchange;
-    html += F("\" value='");
-    html += value;
-    html += F("'>");
-    html += F("<select id='");
-    html += fieldName;
-    html += F("_unit' class='unit-select' onchange=\"convertUnit('");
-    html += fieldName;
-    html += F("'); ");
-    html += onchange;
-    html += F("\">");
     html += F("<option value='1'>ms</option>");
     html += F("<option value='1000'>s</option>");
     html += F("<option value='60000'>min</option>");
@@ -148,7 +108,7 @@ String generateTextInput(const String &fieldName, const String &value, const Str
     html += F("' name='");
     html += fieldName;
     html += F("' value='");
-    html += value;
+    html += escapeHtml(value);
     html += F("'");
     if (placeholder.length() > 0)
     {
@@ -176,7 +136,7 @@ String generatePasswordInput(const String &fieldName, const String &value, const
     html += F("' name='");
     html += fieldName;
     html += F("' value='");
-    html += value;
+    html += escapeHtml(value);
     html += F("'");
     html += F(" placeholder='");
     html += label;
@@ -190,7 +150,7 @@ String generatePasswordInput(const String &fieldName, const String &value, const
 
 /// Generuje pole liczby całkowitej
 String generateNumberInput(const String &fieldName, int value, const String &label,
-                           int minVal = 1, bool required = false)
+                           int minVal = 1, bool required = false, int maxVal = -1)
 {
     String html = F("<label for='");
     html += fieldName;
@@ -206,94 +166,15 @@ String generateNumberInput(const String &fieldName, int value, const String &lab
     html += F("' min='");
     html += minVal;
     html += F("'");
+    if (maxVal >= minVal)
+    {
+        html += F(" max='");
+        html += maxVal;
+        html += F("'");
+    }
     if (required)
         html += F(" required");
     html += F(">");
-    return html;
-}
-
-/// Generuje pole select (dropdown)
-String generateSelectField(const String &fieldName, const String &selectedValue,
-                           const String &label, const String *options, const String *values, int optionCount)
-{
-    String html = F("<label for='");
-    html += fieldName;
-    html += F("'>");
-    html += label;
-    html += F(":</label>");
-    html += F("<select id='");
-    html += fieldName;
-    html += F("' name='");
-    html += fieldName;
-    html += F("'>");
-
-    for (int i = 0; i < optionCount; i++)
-    {
-        html += F("<option value='");
-        html += values[i];
-        html += F("'");
-        if (values[i] == selectedValue)
-            html += F(" selected");
-        html += F(">");
-        html += options[i];
-        html += F("</option>");
-    }
-
-    html += F("</select>");
-    return html;
-}
-
-/// Generuje przycisk radio
-String generateRadioButtons(const String &fieldName, const String &selectedValue,
-                            const String &option1, const String &value1,
-                            const String &option2, const String &value2)
-{
-    String html = F("<div style='display:flex; gap:20px; align-items:center; flex-wrap:wrap;'>");
-
-    html += F("<label><input type='radio' name='");
-    html += fieldName;
-    html += F("' value='");
-    html += value1;
-    html += F("'");
-    if (selectedValue == value1)
-        html += F(" checked");
-    html += F("> ");
-    html += option1;
-    html += F("</label>");
-
-    html += F("<label><input type='radio' name='");
-    html += fieldName;
-    html += F("' value='");
-    html += value2;
-    html += F("'");
-    if (selectedValue == value2)
-        html += F(" checked");
-    html += F("> ");
-    html += option2;
-    html += F("</label>");
-
-    html += F("</div>");
-    return html;
-}
-
-/// Generuje komunikat ostrzeżenia
-String generateWarningBox(const String &title, const String &content)
-{
-    String html = F("<div style='background:#1a3a1a; color:#a8f5a8; padding:12px; border-radius:6px; margin-bottom:15px; border:1px solid #4ade80;'>");
-    html += F("<b>⚠️ ");
-    html += title;
-    html += F(":</b><br>");
-    html += content;
-    html += F("</div>");
-    return html;
-}
-
-/// Generuje komunikat informacyjny
-String generateInfoBox(const String &content)
-{
-    String html = F("<div style='background:var(--inp); padding:10px; border:1px solid var(--brd); border-radius:6px; margin-bottom:12px; font-size:0.95em;'>");
-    html += content;
-    html += F("</div>");
     return html;
 }
 

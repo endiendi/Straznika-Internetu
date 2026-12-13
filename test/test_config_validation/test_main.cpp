@@ -3,6 +3,8 @@
 #include "config.h"
 #include "recovery_timing.h"
 #include "WiFiConfig.h"
+#include "html_common.h"
+#include "led_state.h"
 
 void test_isValidIP_accept_valid()
 {
@@ -26,12 +28,41 @@ void test_isValidIP_reject_invalid()
         "1.1.1.1.1", // za dużo oktetów
         "300.1.1.1", // oktet > 255
         "256..1",    // brakujące oktety
+        "1..1.1",
+        ".1.1.1",
+        "1.1.1.",
         "abc.def"};  // nie-numeryczne
 
     for (auto ip : invalid)
     {
         TEST_ASSERT_FALSE_MESSAGE(isValidIP(String(ip)), ip);
     }
+}
+
+void test_escape_html_preserves_special_characters_as_text()
+{
+    TEST_ASSERT_EQUAL_STRING("O&#39;Brien &amp; &lt;router&gt; &quot;WiFi&quot;",
+                             escapeHtml("O'Brien & <router> \"WiFi\"").c_str());
+}
+
+void test_led_color_reflects_output_and_brightness()
+{
+    TEST_ASSERT_EQUAL_STRING("green", ledColorForState(false, true, false, 128));
+    TEST_ASSERT_EQUAL_STRING("red", ledColorForState(true, false, false, 128));
+    TEST_ASSERT_EQUAL_STRING("blue", ledColorForState(false, false, true, 128));
+    TEST_ASSERT_EQUAL_STRING("off", ledColorForState(true, false, false, 0));
+    TEST_ASSERT_EQUAL_STRING("off", ledColorForState(false, false, false, 128));
+    TEST_ASSERT_EQUAL_STRING("mixed", ledColorForState(true, true, false, 128));
+}
+
+void test_failure_requires_consecutive_errors_or_wifi_timeout()
+{
+    TEST_ASSERT_FALSE(failureRequiresReset(true, false, 60000, 0, 60000, 2, 3));
+    TEST_ASSERT_TRUE(failureRequiresReset(true, false, 60000, 0, 60000, 3, 3));
+    TEST_ASSERT_FALSE(failureRequiresReset(false, false, 60000, 0, 60000, 3, 3));
+    TEST_ASSERT_FALSE(failureRequiresReset(false, true, 60999, 1000, 60000, 0, 3));
+    TEST_ASSERT_TRUE(failureRequiresReset(false, true, 61000, 1000, 60000, 0, 3));
+    TEST_ASSERT_TRUE(failureRequiresReset(false, true, 0x00000010UL, 0xfffffff0UL, 32, 0, 3));
 }
 
 void test_config_default_pins()
@@ -130,11 +161,14 @@ void setup()
     UNITY_BEGIN();
     RUN_TEST(test_isValidIP_accept_valid);
     RUN_TEST(test_isValidIP_reject_invalid);
+    RUN_TEST(test_escape_html_preserves_special_characters_as_text);
+    RUN_TEST(test_led_color_reflects_output_and_brightness);
     RUN_TEST(test_config_default_pins);
     RUN_TEST(test_config_default_timing);
     RUN_TEST(test_router_reset_timing);
     RUN_TEST(test_reset_cooldown);
     RUN_TEST(test_wifi_reconnect_requires_real_disconnect_and_interval);
+    RUN_TEST(test_failure_requires_consecutive_errors_or_wifi_timeout);
     RUN_TEST(test_enabled_wifi_selection_skips_disabled_and_other_types);
     RUN_TEST(test_wifi_enabled_persistence_and_legacy_format);
     UNITY_END();

@@ -14,21 +14,13 @@ void handleLoginPage()
 {
     DIAG_PRINTLN(F("\n========== handleLoginPage START =========="));
 
-    // Jeśli już zalogowany, przekieruj na /config
-    if (isSessionActive && sessionToken.length() > 0)
-    {
-        DIAG_PRINTLN(F("[LOGIN] User already logged in, redirecting to /config"));
-        redirectTo(server, "/config");
-        return;
-    }
-
     DIAG_PRINTLN(F("[LOGIN] Displaying login form"));
 
     // Prosty formularz logowania - używa wspólnych stylów motywu
     String html = F("<!DOCTYPE html><html><head>");
     html += F("<meta charset='UTF-8'>");
     html += F("<meta name='viewport' content='width=device-width, initial-scale=1.0'>");
-    html += F("<title>Logowanie - ESP Tester</title>");
+    html += F("<title>Logowanie - Strażnik Internetu</title>");
     html += F("<link rel='icon' href='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iIzAwN2JmZiIgZD0iTTEyIDFMMyA1djZjMCA1LjU1IDMuODQgMTAuNzQgOSAxMiA1LjE2LTEuMjYgOS02LjQ1IDktMTJWNWwtOS00eiIvPjwvc3ZnPg=='>");
     html += F("<style>");
     html += FPSTR(HTML_THEME_STYLES); // Wspólne style motywu
@@ -117,7 +109,7 @@ void handleLoginSubmit()
         sendErrorPage(server, "❌ Błąd logowania",
                       "Nieprawidłowa nazwa użytkownika lub hasło.",
                       "/login", "Spróbuj ponownie",
-                      config.darkMode);
+                      config.darkMode, 401);
 
         DIAG_PRINTLN(F("========== handleLoginSubmit END (failed) ==========\n"));
     }

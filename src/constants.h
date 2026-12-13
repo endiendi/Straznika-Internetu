@@ -20,10 +20,6 @@ const int BRIGHTNESS_MAX = 255;
 // Cookie
 const char COOKIE_NAME[] = "ESPSESSIONID";
 
-// === Limity dla trybu uśpienia (intermittent mode) ===
-const unsigned long SLEEP_TIME_MIN_MS = 5 * 60 * 1000;  // 5 minut (300000 ms)
-const unsigned long SLEEP_TIME_MAX_MS = 60 * 60 * 1000; // 60 minut (3600000 ms)
-
 // === Limity dla logiki backoff i resetów ===
 const unsigned long BACKOFF_MAX_MS = 60 * 60 * 1000;    // Maksymalnie +60 minut backoff
 const unsigned long SIM_NO_WIFI_TIMEOUT_MS = 60 * 1000; // 60 sekund dla symulacji
