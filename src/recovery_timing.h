@@ -29,4 +29,11 @@ inline uint32_t resetCooldownRemaining(uint32_t now, uint32_t restoredAt, uint32
     return elapsed >= delay ? 0 : delay - elapsed;
 }
 
+inline bool apActivationDue(bool disconnected, uint32_t now, uint32_t disconnectedSince,
+                            uint32_t delay)
+{
+    return disconnected && disconnectedSince != 0 &&
+           static_cast<uint32_t>(now - disconnectedSince) >= delay;
+}
+
 #endif

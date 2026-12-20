@@ -5,6 +5,7 @@
 // Forward declarations (z main.cpp)
 extern String statusMsg;
 extern void logEvent(String msg);
+extern void wykonajReset();
 
 // ============================================================================
 // ZMIENNE STANU AUTORYZACJI
@@ -125,6 +126,7 @@ void printSerialHelp()
     Serial.println(F("║                                                                ║"));
     Serial.println(F("║ list                 - Wyświetl listę zapisanych sieci        ║"));
     Serial.println(F("║ status               - Wyświetl status urządzenia             ║"));
+    Serial.println(F("║ relaytest            - Test przełączania przekaźnika          ║"));
     Serial.println(F("║ help                 - Wyświetl tę pomoc                      ║"));
     Serial.println(F("║                                                                ║"));
     Serial.println(F("║ OGRANICZENIA:                                                  ║"));
@@ -312,6 +314,21 @@ void handleSerialCommands()
                      WiFi.getMode() == WIFI_AP ? F("AP (Konfiguracyjny)") : F("STA (Normalny)"));
         Serial.print(F(" | Autoryzacja: "));
         Serial.println(isSessionValid() ? F("✅ WAŻNA") : F("❌ BRAK"));
+    }
+    else if (command == F("relaytest"))
+    {
+        if (!checkAccessPermission())
+            return;
+        extern bool routerResetInProgress;
+        if (routerResetInProgress)
+        {
+            Serial.println(F("Test przekaźnika: reset jest już w toku"));
+            return;
+        }
+        Serial.println(F("TEST: przełączenie przekaźnika routera"));
+        logEvent("TEST: Rozpoczęto przełączanie przekaźnika przez Serial");
+        wykonajReset();
+        Serial.println(F("TEST: przekaźnik odłączony; obserwuj reset ESP"));
     }
     else if (command == F("logout"))
     {

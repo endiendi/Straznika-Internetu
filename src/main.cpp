@@ -13,6 +13,8 @@
 #include "config.h"
 #include "diag.h"
 #include "constants.h"
+#include "recovery_timing.h"
+#include "version.h"
 #include "webserver.h"
 #include "watchdog.h"
 #include "led_state.h"
@@ -520,7 +522,7 @@ void setup()
   configTime(0, 0, "pool.ntp.org");
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); // Strefa czasowa: Warszawa
   tzset();
-  logEvent("Start systemu");
+  logEvent(String("Start systemu - firmware ") + APP_VERSION);
   odczytajTabliceZPliku(WIFI_CONFIG_FILES);
   if (WiFi.getAutoConnect() && !WiFi.setAutoConnect(false))
     Serial.println("[WIFI] Nie udalo sie wylaczyc automatycznego laczenia przy starcie");
@@ -591,11 +593,34 @@ void loop()
   if (routerResetInProgress)
     return;
 
-  if (WiFi.getMode() == WIFI_STA && WiFi.status() != WL_CONNECTED)
+  static unsigned long apLossStart = 0;
+  static bool apLossLogged = false;
+  bool runtimeWifiDisconnected = WiFi.status() != WL_CONNECTED &&
+                                  WiFi.getMode() == WIFI_STA;
+  if (runtimeWifiDisconnected)
   {
-    logEvent("Brak polaczenia WiFi - tryb konfiguracji");
+    if (apLossStart == 0)
+    {
+      apLossStart = millis();
+      apLossLogged = false;
+    }
+    if (!apLossLogged)
+    {
+      logEvent("Brak polaczenia WiFi - oczekiwanie przed trybem konfiguracji");
+      apLossLogged = true;
+    }
+  }
+  else
+  {
+    apLossStart = 0;
+    apLossLogged = false;
+  }
+  if (apActivationDue(runtimeWifiDisconnected, millis(), apLossStart, 600000UL))
+  {
     uruchomAP();
     uruchommDNS();
+    logEvent("WiFi: Tryb konfiguracji uruchomiony po 10 minutach braku polaczenia");
+    apLossStart = 0;
   }
   monitorInternetConnection();
 

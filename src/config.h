@@ -6,10 +6,11 @@
 struct Config
 {
     unsigned long pingInterval = 60000;
-    int failLimit = 3;
+    int failLimit = 6;
+    bool recoveryProceduresV2 = false;
     unsigned long routerOffTime = 60000;
     unsigned long baseBootTime = 150000;
-    unsigned long noWiFiInitialTimeout = 60000;
+    unsigned long noWiFiInitialTimeout = 300000;
     String host1 = "8.8.8.8";
     String host2 = "1.1.1.1";
     bool watchdogEnabled = true;

@@ -78,7 +78,15 @@ void test_config_default_timing()
     TEST_ASSERT_EQUAL_UINT32(60000UL, config.pingInterval);
     TEST_ASSERT_EQUAL_UINT32(60000UL, config.routerOffTime);
     TEST_ASSERT_EQUAL_UINT32(150000UL, config.baseBootTime);
-    TEST_ASSERT_EQUAL(3, config.failLimit);
+    TEST_ASSERT_EQUAL(6, config.failLimit);
+    TEST_ASSERT_EQUAL_UINT32(300000UL, config.noWiFiInitialTimeout);
+}
+
+void test_ap_activation_waits_for_extended_wifi_loss()
+{
+    TEST_ASSERT_FALSE(apActivationDue(false, 600000, 0, 600000));
+    TEST_ASSERT_FALSE(apActivationDue(true, 599999, 100, 600000));
+    TEST_ASSERT_TRUE(apActivationDue(true, 600100, 100, 600000));
 }
 
 void test_router_reset_timing()
@@ -165,6 +173,7 @@ void setup()
     RUN_TEST(test_led_color_reflects_output_and_brightness);
     RUN_TEST(test_config_default_pins);
     RUN_TEST(test_config_default_timing);
+    RUN_TEST(test_ap_activation_waits_for_extended_wifi_loss);
     RUN_TEST(test_router_reset_timing);
     RUN_TEST(test_reset_cooldown);
     RUN_TEST(test_wifi_reconnect_requires_real_disconnect_and_interval);

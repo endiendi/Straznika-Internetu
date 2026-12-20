@@ -10,6 +10,7 @@ bool saveConfig()
     JsonDocument doc;
     doc["pingInterval"] = config.pingInterval;
     doc["failLimit"] = config.failLimit;
+    doc["recoveryProceduresV2"] = config.recoveryProceduresV2;
     doc["routerOffTime"] = config.routerOffTime;
     doc["baseBootTime"] = config.baseBootTime;
     doc["noWiFiInitialTimeout"] = config.noWiFiInitialTimeout;
@@ -85,6 +86,7 @@ bool loadConfig()
 
     config.pingInterval = doc["pingInterval"] | config.pingInterval;
     config.failLimit = doc["failLimit"] | config.failLimit;
+    config.recoveryProceduresV2 = doc["recoveryProceduresV2"] | false;
     config.routerOffTime = doc["routerOffTime"] | config.routerOffTime;
     config.baseBootTime = doc["baseBootTime"] | config.baseBootTime;
     config.noWiFiInitialTimeout = doc["noWiFiInitialTimeout"] | config.noWiFiInitialTimeout;
@@ -115,6 +117,17 @@ bool loadConfig()
     config.resetDeepSleep = doc["resetDeepSleep"] | 0;
     config.resetExt = doc["resetExt"] | 0;
     config.routerResetCount = doc["routerResetCount"] | 0;
+
+    // Jednorazowa migracja wcześniej agresywnych domyślnych progów.
+    if (!config.recoveryProceduresV2)
+    {
+        if (config.failLimit == 3)
+            config.failLimit = 6;
+        if (config.noWiFiInitialTimeout == 60000UL)
+            config.noWiFiInitialTimeout = 300000UL;
+        config.recoveryProceduresV2 = true;
+        saveConfig();
+    }
 
     if (config.pingInterval == 0 || config.routerOffTime == 0 || config.baseBootTime == 0 ||
         config.noWiFiInitialTimeout == 0 || config.backupNetworkRetryInterval == 0 ||

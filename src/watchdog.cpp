@@ -139,11 +139,20 @@ bool sprawdzInternet()
 {
     if (simPingFail)
         return false;
-    if (Ping.ping(config.host1.c_str(), 1) || Ping.ping(config.host2.c_str(), 1))
+    IPAddress gateway = WiFi.gatewayIP();
+    bool gatewayReachable = gateway != IPAddress(0, 0, 0, 0) &&
+                            Ping.ping(gateway, 3);
+    bool host1Reachable = Ping.ping(config.host1.c_str(), 3);
+    bool host2Reachable = Ping.ping(config.host2.c_str(), 3);
+    if (host1Reachable || host2Reachable)
     {
         lastPingMs = Ping.averageTime();
         return true;
     }
+    logEvent("PING: brama=" + String(gatewayReachable ? "OK" : "BRAK") +
+             " RSSI=" + String(WiFi.RSSI()) + " dBm " +
+             config.host1 + "=" + String(host1Reachable ? "OK" : "BRAK") + " " +
+             config.host2 + "=" + String(host2Reachable ? "OK" : "BRAK"));
     return false;
 }
 
@@ -325,7 +334,23 @@ void monitorInternetConnection()
             statusMsg = "Oczekiwanie przed kolejnym resetem: " + String(remaining / 1000) + "s";
         }
         else
-            requestReset(connected ? "internetFail" : "noWiFiTimeout");
+        {
+            if (connected)
+            {
+                requestReset(("internetFail; bledy=" + String(failCount) + "/" +
+                              String(config.failLimit) + "; RSSI=" + String(WiFi.RSSI()) + " dBm")
+                                 .c_str());
+            }
+            else
+            {
+                unsigned long missingFor = noWiFiStartTime == 0
+                                               ? 0
+                                               : millis() - noWiFiStartTime;
+                requestReset(("noWiFiTimeout; brakWiFi=" + String(missingFor / 1000) +
+                              "s; RSSI=" + String(WiFi.RSSI()) + " dBm")
+                                 .c_str());
+            }
+        }
     }
 }
 
