@@ -91,6 +91,13 @@ static void showSimpleConfig()
                     "<details class='config-group'><summary>Monitorowanie</summary><div class='config-group-content'>");
     html += generateCheckbox("watchdogEnabled", config.watchdogEnabled, "Włącz automatyczne monitorowanie");
     html += generateTimeInput("pingInterval", config.pingInterval, "Odstęp między sprawdzeniami");
+    html += F("<label for='failLimitSensitivity'>Czułość strażnika:</label>"
+              "<div class='brightness-control'><input type='range' id='failLimitSensitivity' min='1' max='100' value='");
+    html += config.failLimit;
+    html += F("'><output id='failLimitSensitivityVal' for='failLimitSensitivity'>");
+    html += config.failLimit;
+    html += F("</output></div><p>Mniejsza liczba błędów oznacza szybszą reakcję. Możesz użyć suwaka "
+              "lub wpisać dokładną wartość poniżej.</p>");
     html += generateNumberInput("failLimit", config.failLimit, "Liczba błędów przed resetem", 1, true, 100);
     html += generateIpInput("host1", config.host1, "Adres testowy 1");
     html += generateIpInput("host2", config.host2, "Adres testowy 2");
@@ -179,6 +186,21 @@ static void showSimpleConfig()
     }
     html += F(R"rawliteral(
 const form=document.getElementById('configForm');
+const failLimit=document.getElementById('failLimit');
+const failLimitSlider=document.getElementById('failLimitSensitivity');
+const failLimitValue=document.getElementById('failLimitSensitivityVal');
+function syncFailLimit(value){
+    const parsed=Number(value);
+    if(Number.isInteger(parsed) && parsed>=1 && parsed<=100){
+        failLimitSlider.value=parsed;
+        failLimitValue.textContent=parsed;
+    }
+}
+failLimitSlider.addEventListener('input',function(){
+    failLimit.value=failLimitSlider.value;
+    failLimitValue.textContent=failLimitSlider.value;
+});
+failLimit.addEventListener('input',function(){syncFailLimit(failLimit.value);});
 form.addEventListener('invalid',function(e){
     const group=e.target.closest('details');
     if(group) group.open=true;
