@@ -531,6 +531,8 @@ void setup()
     Serial.println("[WIFI] Nie udalo sie wylaczyc automatycznego ponawiania");
   WiFi.disconnect(false, false);
   config.backupNetworkActive = false;
+  bool deferStartupAP = resetReason == REASON_DEFAULT_RST &&
+                        znajdzWlaczonaSiec(tablica, wielkoscTablicy, 0) >= 0;
   if (safeMode)
   {
     WiFi.mode(WIFI_AP);
@@ -539,12 +541,17 @@ void setup()
     logEvent("SAFE_MODE: Piec kolejnych awarii ESP - automatyczne resety wstrzymane");
   }
   else
-    PolaczZWiFi(tablica, toggleBlue, 0);
+    PolaczZWiFi(tablica, toggleBlue, 0, !deferStartupAP);
 
   if (WiFi.status() != WL_CONNECTED)
   {
-    Serial.println("Nie udalo sie polaczyc z WiFi. Uruchomiono AP.");
-    // W WiFiConfig AP jest uruchomiony, więc kontynuujemy
+    if (!safeMode && deferStartupAP)
+    {
+      startStartupWifiRecovery();
+      logEvent("WiFi niedostepne po wlaczeniu - oczekiwanie w trybie STA");
+    }
+    else
+      Serial.println("Nie udalo sie polaczyc z WiFi. Uruchomiono AP.");
   }
   else
   {

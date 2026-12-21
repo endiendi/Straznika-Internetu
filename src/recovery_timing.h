@@ -3,6 +3,37 @@
 
 #include <stdint.h>
 
+class StartupWifiRecovery
+{
+public:
+    void start(uint32_t now)
+    {
+        startedAt = now;
+        pending = true;
+    }
+
+    bool waiting(uint32_t now) const
+    {
+        return pending && static_cast<uint32_t>(now - startedAt) < 120000UL;
+    }
+
+    bool connected()
+    {
+        bool wasPending = pending;
+        pending = false;
+        return wasPending;
+    }
+
+    void cancel()
+    {
+        pending = false;
+    }
+
+private:
+    uint32_t startedAt = 0;
+    bool pending = false;
+};
+
 inline bool routerOffTimeElapsed(uint32_t now, uint32_t startedAt, uint32_t duration)
 {
     return static_cast<uint32_t>(now - startedAt) >= duration;

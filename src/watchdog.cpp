@@ -28,6 +28,7 @@ namespace
     bool tryingPrimary = false;
     unsigned long primaryProbeStart = 0;
     unsigned long lastBackupProbe = 0;
+    StartupWifiRecovery startupWifiRecovery;
 
     bool simulationActive()
     {
@@ -73,6 +74,7 @@ namespace
 
     void startBackup()
     {
+        startupWifiRecovery.cancel();
         setBackupRelay(true);
         config.backupNetworkActive = true;
         config.backupNetworkFailCount = 0;
@@ -135,6 +137,11 @@ namespace
     }
 }
 
+void startStartupWifiRecovery()
+{
+    startupWifiRecovery.start(millis());
+}
+
 bool sprawdzInternet()
 {
     if (simPingFail)
@@ -166,6 +173,18 @@ void monitorInternetConnection()
     bool primaryConfigured = znajdzWlaczonaSiec(tablica, wielkoscTablicy, 0) >= 0;
     bool backupConfigured = config.enableBackupNetwork &&
                             znajdzWlaczonaSiec(tablica, wielkoscTablicy, 1) >= 0;
+
+    if (!primaryConfigured)
+        startupWifiRecovery.cancel();
+    else if (!config.backupNetworkActive && !simulationActive() &&
+             WiFi.status() == WL_CONNECTED && startupWifiRecovery.connected())
+    {
+        routerBootStartTime = millis();
+        failCount = 0;
+        primaryFailures = 0;
+        uruchommDNS();
+        logEvent("WiFi polaczone po opoznionym starcie - oczekiwanie na internet");
+    }
 
     if (config.backupNetworkActive &&
         (!config.enableBackupNetwork || (!backupConfigured && WiFi.status() != WL_CONNECTED)))
@@ -290,6 +309,11 @@ void monitorInternetConnection()
     {
         internetAvailable = false;
         ledFail();
+        if (!simulationActive() && startupWifiRecovery.waiting(millis()))
+        {
+            statusMsg = "Oczekiwanie na WiFi po uruchomieniu";
+            return;
+        }
         if (inGracePeriod)
         {
             wifiMissing = false;
@@ -403,6 +427,7 @@ void wykonajReset()
 {
     if (routerResetInProgress)
         return;
+    startupWifiRecovery.cancel();
     resetFromSimulation = simulationActive();
     totalResets++;
     totalResetsEver++;

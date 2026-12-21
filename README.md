@@ -13,6 +13,13 @@ Urządzenie oparte na układzie ESP8266, którego zadaniem jest monitorowanie st
 *   **Sieć rezerwowa**: Opcjonalne przełączenie na drugi router/hotspot (domyślnie drugi przekaźnik D2).
 *   **Długa awaria**: Kolejne automatyczne resety głównego routera są ponawiane bezterminowo, nie częściej niż co 30 minut od przywrócenia zasilania.
 
+Po włączeniu zasilania, gdy zapisana sieć główna nie odpowiada, strażnik pozostaje w trybie
+STA i ponawia połączenie co 30 sekund. Przez pierwsze 120 sekund po nieudanej początkowej
+próbie nie uruchamia automatycznego resetu ani sieci rezerwowej. Po późniejszym połączeniu
+stosuje ustawiony czas rozruchu routera przed naliczaniem błędów internetu. Jeśli połączenia
+nadal brak, AP konfiguracyjne uruchamia się po 10 minutach; bez włączonej sieci głównej
+AP jest dostępne od razu. Brak Wi-Fi po starcie nie dowodzi, że router uruchomił się równocześnie.
+
 Monitorowanie wysokiego pingu, zaplanowane resety i tryb uśpienia zostały usunięte. Stare pola tych funkcji w zapisanej konfiguracji są ignorowane.
 Po restarcie ESP odstęp między resetami nie może być dokładnie odtworzony bez działającego zegara. Pięć kolejnych awarii ESP bez 20 minut stabilnej pracy uruchamia tryb bezpieczny: AP działa, ale automatyczne resety routera są wstrzymane do restartu ESP.
 

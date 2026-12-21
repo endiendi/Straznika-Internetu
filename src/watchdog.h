@@ -17,6 +17,7 @@ extern unsigned long routerBootStartTime;
 extern unsigned long backupRouterBootStartTime;
 
 void monitorInternetConnection();
+void startStartupWifiRecovery();
 bool sprawdzInternet();
 void resetMonitoringState();
 void requestReset(const char *reason);

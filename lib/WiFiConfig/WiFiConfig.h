@@ -38,7 +38,8 @@ extern bool uruchomTrybTestowy;
 extern const char *NAZWA_ESP;
 extern const char *WIFI_CONFIG_FILES;
 
-void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)() = nullptr, int filterNetworkType = -1); // Łączy z siecią WIFI. filterNetworkType: -1=wszystkie, 0=główne, 1=rezerwowe
+void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)() = nullptr, int filterNetworkType = -1,
+                 bool startAPOnFailure = true); // filterNetworkType: -1=wszystkie, 0=główne, 1=rezerwowe
 // void zapiszDoTablicy(const String &ssid, const String &pass);
 bool zapiszTabliceDoPliku(const char *nazwaPliku, WiFiNetwork sieci[]);
 void trim(String &str);

@@ -103,6 +103,32 @@ void test_ap_activation_waits_for_extended_wifi_loss()
     TEST_ASSERT_TRUE(apActivationDue(true, 600100, 100, 600000));
 }
 
+void test_startup_wifi_recovery_waits_then_grants_one_delayed_connection()
+{
+    StartupWifiRecovery recovery;
+    TEST_ASSERT_FALSE(recovery.waiting(100));
+    TEST_ASSERT_FALSE(recovery.connected());
+    recovery.start(100);
+    TEST_ASSERT_TRUE(recovery.waiting(120099));
+    TEST_ASSERT_FALSE(recovery.waiting(120100));
+    TEST_ASSERT_TRUE(recovery.connected());
+    TEST_ASSERT_FALSE(recovery.connected());
+    TEST_ASSERT_FALSE(recovery.waiting(120101));
+}
+
+void test_startup_wifi_recovery_cancel_and_millis_wrap()
+{
+    StartupWifiRecovery recovery;
+    recovery.start(0xfffffff0UL);
+    TEST_ASSERT_TRUE(recovery.waiting(0x00000010UL));
+    TEST_ASSERT_FALSE(recovery.waiting(0x0001d4b0UL));
+    recovery.cancel();
+    TEST_ASSERT_FALSE(recovery.connected());
+    recovery.start(0);
+    TEST_ASSERT_TRUE(recovery.connected());
+    TEST_ASSERT_FALSE(recovery.waiting(1));
+}
+
 void test_router_reset_timing()
 {
     TEST_ASSERT_FALSE(routerOffTimeElapsed(1099, 1000, 100));
@@ -189,6 +215,8 @@ void setup()
     RUN_TEST(test_config_default_pins);
     RUN_TEST(test_config_default_timing);
     RUN_TEST(test_ap_activation_waits_for_extended_wifi_loss);
+    RUN_TEST(test_startup_wifi_recovery_waits_then_grants_one_delayed_connection);
+    RUN_TEST(test_startup_wifi_recovery_cancel_and_millis_wrap);
     RUN_TEST(test_router_reset_timing);
     RUN_TEST(test_reset_cooldown);
     RUN_TEST(test_wifi_reconnect_requires_real_disconnect_and_interval);

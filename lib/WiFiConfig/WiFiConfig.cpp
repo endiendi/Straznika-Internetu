@@ -102,7 +102,7 @@ void uruchommDNS()
     }
 }
 
-void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)(), int filterNetworkType)
+void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)(), int filterNetworkType, bool startAPOnFailure)
 {
     if (!uruchomTrybTestowy)
     {
@@ -159,9 +159,8 @@ void PolaczZWiFi(WiFiNetwork sieci[], void (*ledHandler)(), int filterNetworkTyp
         }
         if (!polaczenieUdane)
         {
-            // Twórz AP tylko jeśli nie jesteśmy wymuszoną rezerwową siecią bez AP
-            // (to będzie obsługiwane przez callera - glavni.cpp może sprawdzić backupNetworkActive)
-            uruchomAP();
+            if (startAPOnFailure)
+                uruchomAP();
             uruchommDNS();
         }
     }

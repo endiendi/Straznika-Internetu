@@ -2,6 +2,6 @@
 #define VERSION_H
 
 // Zmieniaj przy każdym wydaniu firmware
-#define APP_VERSION "1.1.83"
+#define APP_VERSION "1.1.84"
 
 #endif // VERSION_H
