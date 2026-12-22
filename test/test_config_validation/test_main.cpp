@@ -5,6 +5,7 @@
 #include "WiFiConfig.h"
 #include "html_common.h"
 #include "led_state.h"
+#include "event_log.h"
 
 void test_isValidIP_accept_valid()
 {
@@ -129,6 +130,81 @@ void test_startup_wifi_recovery_cancel_and_millis_wrap()
     TEST_ASSERT_FALSE(recovery.waiting(1));
 }
 
+void test_internet_stability_tracks_recovery_and_periodic_success()
+{
+    InternetStability stability;
+    uint32_t duration = 0;
+    bool recovered = false;
+    TEST_ASSERT_FALSE(stability.success(100, duration, recovered));
+    TEST_ASSERT_FALSE(stability.success(3600099, duration, recovered));
+    TEST_ASSERT_TRUE(stability.success(3600100, duration, recovered));
+    TEST_ASSERT_FALSE(recovered);
+    TEST_ASSERT_EQUAL_UINT32(3600000, duration);
+    TEST_ASSERT_TRUE(stability.failure(3605100, duration));
+    TEST_ASSERT_EQUAL_UINT32(5000, duration);
+    TEST_ASSERT_FALSE(stability.failure(3606100, duration));
+    TEST_ASSERT_TRUE(stability.success(3610100, duration, recovered));
+    TEST_ASSERT_TRUE(recovered);
+    TEST_ASSERT_EQUAL_UINT32(5000, duration);
+    TEST_ASSERT_FALSE(stability.success(3610101, duration, recovered));
+    stability.reset();
+    TEST_ASSERT_FALSE(stability.success(4000000, duration, recovered));
+}
+
+void test_internet_stability_handles_millis_wrap()
+{
+    InternetStability stability;
+    uint32_t duration;
+    bool recovered;
+    TEST_ASSERT_TRUE(stability.failure(0xfffffff0UL, duration));
+    TEST_ASSERT_TRUE(stability.success(0x00000010UL, duration, recovered));
+    TEST_ASSERT_TRUE(recovered);
+    TEST_ASSERT_EQUAL_UINT32(32, duration);
+}
+
+void test_event_log_keeps_more_than_50_entries_and_rotates_complete_lines()
+{
+    const char *path = "/test_events.log";
+    const char *temp = "/test_events.tmp";
+    TEST_ASSERT_TRUE(LittleFS.begin());
+    TEST_ASSERT_FALSE(LittleFS.exists(path));
+    TEST_ASSERT_FALSE(LittleFS.exists(temp));
+    File stale = LittleFS.open(temp, "w");
+    TEST_ASSERT_TRUE((bool)stale);
+    stale.print("incomplete rotation");
+    stale.close();
+    for (int i = 0; i < 200; i++)
+    {
+        String line = String(i) + ":";
+        while (line.length() < 99)
+            line += 'x';
+        line += '\n';
+        TEST_ASSERT_TRUE(appendEventLog(path, temp, line));
+    }
+    File file = LittleFS.open(path, "r");
+    TEST_ASSERT_TRUE((bool)file);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(EVENT_LOG_MAX_BYTES, file.size());
+    int count = 0;
+    int previous = -1;
+    while (file.available())
+    {
+        String line = file.readStringUntil('\n');
+        int colon = line.indexOf(':');
+        TEST_ASSERT_GREATER_THAN(0, colon);
+        TEST_ASSERT_EQUAL_UINT32(99, line.length());
+        int number = line.substring(0, colon).toInt();
+        if (previous >= 0)
+            TEST_ASSERT_EQUAL(previous + 1, number);
+        previous = number;
+        count++;
+    }
+    file.close();
+    TEST_ASSERT_GREATER_THAN(50, count);
+    TEST_ASSERT_EQUAL(199, previous);
+    TEST_ASSERT_TRUE(LittleFS.remove(path));
+    TEST_ASSERT_FALSE(LittleFS.exists(temp));
+}
+
 void test_router_reset_timing()
 {
     TEST_ASSERT_FALSE(routerOffTimeElapsed(1099, 1000, 100));
@@ -217,6 +293,9 @@ void setup()
     RUN_TEST(test_ap_activation_waits_for_extended_wifi_loss);
     RUN_TEST(test_startup_wifi_recovery_waits_then_grants_one_delayed_connection);
     RUN_TEST(test_startup_wifi_recovery_cancel_and_millis_wrap);
+    RUN_TEST(test_internet_stability_tracks_recovery_and_periodic_success);
+    RUN_TEST(test_internet_stability_handles_millis_wrap);
+    RUN_TEST(test_event_log_keeps_more_than_50_entries_and_rotates_complete_lines);
     RUN_TEST(test_router_reset_timing);
     RUN_TEST(test_reset_cooldown);
     RUN_TEST(test_wifi_reconnect_requires_real_disconnect_and_interval);

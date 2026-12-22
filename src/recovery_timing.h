@@ -3,6 +3,46 @@
 
 #include <stdint.h>
 
+class InternetStability
+{
+public:
+    void reset()
+    {
+        state = Unknown;
+    }
+
+    bool failure(uint32_t now, uint32_t &stableMs)
+    {
+        if (state == Failed)
+            return false;
+        stableMs = state == Online ? static_cast<uint32_t>(now - since) : 0;
+        state = Failed;
+        since = now;
+        return true;
+    }
+
+    bool success(uint32_t now, uint32_t &durationMs, bool &recovered)
+    {
+        recovered = state == Failed;
+        if (state == Unknown || recovered)
+        {
+            durationMs = recovered ? static_cast<uint32_t>(now - since) : 0;
+            state = Online;
+            since = now;
+            return recovered;
+        }
+        durationMs = static_cast<uint32_t>(now - since);
+        if (durationMs < 3600000UL)
+            return false;
+        since = now;
+        return true;
+    }
+
+private:
+    enum State { Unknown, Online, Failed } state = Unknown;
+    uint32_t since = 0;
+};
+
 class StartupWifiRecovery
 {
 public:

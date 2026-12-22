@@ -14,6 +14,7 @@
 #include "diag.h"
 #include "constants.h"
 #include "recovery_timing.h"
+#include "event_log.h"
 #include "version.h"
 #include "webserver.h"
 #include "watchdog.h"
@@ -245,14 +246,6 @@ void toggleBlue()
 
 void logEvent(String msg)
 {
-  File rFile = LittleFS.open(LOG_FILE, "r");
-  String content = "";
-  if (rFile)
-  {
-    content = rFile.readString();
-    rFile.close();
-  }
-
   String timestamp;
   time_t now = time(nullptr);
   if (now > 1600000000)
@@ -276,29 +269,11 @@ void logEvent(String msg)
     timestamp = "[~" + String(millis() / 1000) + "s UNSYNC] ";
   }
 
-  content += timestamp + msg + "\n";
-
-  int lineCount = 0;
-  for (unsigned int i = 0; i < content.length(); i++)
-  {
-    if (content[i] == '\n')
-      lineCount++;
-  }
-
-  // Przechowuj maksymalnie 50 ostatnich zdarzeń
-  while (lineCount > 50)
-  {
-    int firstNewLine = content.indexOf('\n');
-    content = content.substring(firstNewLine + 1);
-    lineCount--;
-  }
-
-  File wFile = LittleFS.open(LOG_FILE, "w");
-  if (wFile)
-  {
-    wFile.print(content);
-    wFile.close();
-  }
+  String line = timestamp + msg + "\n";
+  if (line.length() > EVENT_LOG_KEEP_BYTES)
+    line = line.substring(0, EVENT_LOG_KEEP_BYTES - 15) + " [SKROCONO]\n";
+  if (!appendEventLog(LOG_FILE, "/events.tmp", line))
+    Serial.println("[LOG] Blad zapisu lub rotacji dziennika");
 }
 
 bool checkAuth(bool quiet, bool refresh)
@@ -527,6 +502,13 @@ void setup()
   if (WiFi.getAutoConnect() && !WiFi.setAutoConnect(false))
     Serial.println("[WIFI] Nie udalo sie wylaczyc automatycznego laczenia przy starcie");
   WiFi.mode(WIFI_STA);
+  if (!WiFi.setSleepMode(WIFI_NONE_SLEEP) || WiFi.getSleepMode() != WIFI_NONE_SLEEP)
+  {
+    Serial.println("[WIFI] Nie udalo sie wylaczyc usypiania modemu");
+    logEvent("WIFI: BLAD wylaczania usypiania modemu");
+  }
+  else
+    logEvent("WIFI: Usypianie modemu wylaczone");
   if (!WiFi.setAutoReconnect(false))
     Serial.println("[WIFI] Nie udalo sie wylaczyc automatycznego ponawiania");
   WiFi.disconnect(false, false);

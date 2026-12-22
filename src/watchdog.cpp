@@ -7,6 +7,7 @@
 #include <ESP8266Ping.h>
 #include <ESP8266WiFi.h>
 #include <LittleFS.h>
+#include <lwip/etharp.h>
 
 namespace
 {
@@ -20,6 +21,7 @@ namespace
     bool resetFromSimulation = false;
     bool wifiWasConnected = false;
     bool wifiMissing = false;
+    bool internetRecoveryPending = false;
     unsigned long lastReconnectAttempt = 0;
     bool reconnectStarted = false;
     bool waitingForDisconnect = false;
@@ -29,10 +31,41 @@ namespace
     unsigned long primaryProbeStart = 0;
     unsigned long lastBackupProbe = 0;
     StartupWifiRecovery startupWifiRecovery;
+    InternetStability internetStability;
 
     bool simulationActive()
     {
         return simPingFail || simNoWiFi;
+    }
+
+    void noteInternetFailure()
+    {
+        internetRecoveryPending = true;
+        uint32_t stableMs;
+        if (internetStability.failure(millis(), stableMs) && stableMs > 0)
+            logEvent("STABILNOSC: przerwa po " + String(stableMs / 1000) + " s bez wykrytych bledow");
+    }
+
+    String gatewayArpEntry(const IPAddress &gateway)
+    {
+        for (size_t i = 0; i < ARP_TABLE_SIZE; i++)
+        {
+            ip4_addr_t *address = nullptr;
+            netif *interface = nullptr;
+            eth_addr *mac = nullptr;
+            if (etharp_get_entry(i, &address, &interface, &mac) &&
+                address && interface && mac && IPAddress(*address) == gateway)
+            {
+                char result[32];
+                snprintf(result, sizeof(result), "%02X:%02X:%02X:%02X:%02X:%02X@%c%c%u",
+                         mac->addr[0], mac->addr[1], mac->addr[2],
+                         mac->addr[3], mac->addr[4], mac->addr[5],
+                         interface->name[0], interface->name[1],
+                         static_cast<unsigned int>(interface->num));
+                return String(result);
+            }
+        }
+        return "BRAK";
     }
 
     void setBackupRelay(bool on)
@@ -107,6 +140,7 @@ namespace
 
     void noteInternetSuccess()
     {
+        bool recoveryAlreadyLogged = tryingPrimary;
         if (tryingPrimary)
             finishPrimaryProbe();
         if (!config.backupNetworkActive)
@@ -115,10 +149,29 @@ namespace
             if (totalResets > 0)
             {
                 logEvent("Internet wrocil po awarii (Resety: " + String(totalResets) + ")");
+                recoveryAlreadyLogged = true;
                 totalResets = 0;
                 config.totalResets = 0;
                 if (!saveConfig())
                     logEvent("BLAD ZAPISU LICZNIKOW PO POWROCIE INTERNETU");
+            }
+        }
+        if (!simulationActive() && internetRecoveryPending)
+        {
+            if (!recoveryAlreadyLogged)
+                logEvent("Internet wrocil po awarii");
+            internetRecoveryPending = false;
+        }
+        if (!simulationActive())
+        {
+            uint32_t duration;
+            bool recovered;
+            if (internetStability.success(millis(), duration, recovered))
+            {
+                if (recovered)
+                    logEvent("STABILNOSC: przerwa wykryta przez " + String(duration / 1000) + " s");
+                else
+                    logEvent("STABILNOSC: brak wykrytych przerw przez " + String(duration / 1000) + " s");
             }
         }
         failCount = 0;
@@ -140,18 +193,60 @@ namespace
 void startStartupWifiRecovery()
 {
     startupWifiRecovery.start(millis());
+    internetRecoveryPending = true;
 }
 
 bool sprawdzInternet()
 {
     if (simPingFail)
         return false;
+    static bool previousPingFailed = false;
+    wl_status_t statusBefore = WiFi.status();
     IPAddress gateway = selectGatewayIP(config.manualGatewayIP, WiFi.gatewayIP());
+    String arpBefore = gatewayArpEntry(gateway);
+    unsigned long startedAt = millis();
     bool gatewayReachable = gateway != IPAddress(0, 0, 0, 0) &&
                             Ping.ping(gateway, 3);
+    unsigned long gatewayTime = millis() - startedAt;
+    startedAt = millis();
     bool host1Reachable = Ping.ping(config.host1.c_str(), 3);
+    unsigned long host1Time = millis() - startedAt;
+    startedAt = millis();
     bool host2Reachable = Ping.ping(config.host2.c_str(), 3);
-    if (host1Reachable || host2Reachable)
+    unsigned long host2Time = millis() - startedAt;
+    bool internetReachable = host1Reachable || host2Reachable;
+    bool firstPingFailure = !internetReachable && !previousPingFailed;
+    if (firstPingFailure ||
+        (internetReachable && previousPingFailed))
+    {
+        logEvent("PING_DIAG: " + String(internetReachable ? "powrot" : "pierwszy blad") +
+                 " ESP=" + WiFi.localIP().toString() +
+                 " status=" + String(static_cast<int>(statusBefore)) + "/" +
+                 String(static_cast<int>(WiFi.status())) +
+                 " tryb=" + String(static_cast<int>(WiFi.getMode())) +
+                 " sleep=" + String(static_cast<int>(WiFi.getSleepMode())) +
+                 " heap=" + String(ESP.getFreeHeap()) +
+                 " arp=" + arpBefore + "/" + gatewayArpEntry(gateway) +
+                 " brama=" + String(gatewayReachable ? "OK" : "BRAK") + "/" + String(gatewayTime) +
+                 "ms host1=" + String(host1Reachable ? "OK" : "BRAK") + "/" + String(host1Time) +
+                 "ms host2=" + String(host2Reachable ? "OK" : "BRAK") + "/" + String(host2Time) + "ms");
+    }
+    if (firstPingFailure)
+    {
+        WiFiClient client;
+        client.setTimeout(1500);
+        bool gatewayTcp = gateway != IPAddress(0, 0, 0, 0) && client.connect(gateway, 80);
+        client.stop();
+        IPAddress host;
+        bool numericHost = host.fromString(config.host2);
+        bool hostTcp = numericHost && client.connect(host, 443);
+        client.stop();
+        logEvent("TCP_DIAG: brama:80=" + String(gatewayTcp ? "OK" : "BRAK") +
+                 " " + config.host2 + ":443=" +
+                 String(!numericHost ? "POMINIETO" : hostTcp ? "OK" : "BRAK"));
+    }
+    previousPingFailed = !internetReachable;
+    if (internetReachable)
     {
         lastPingMs = Ping.averageTime();
         return true;
@@ -169,6 +264,9 @@ void monitorInternetConnection()
 {
     if (routerResetInProgress)
         return;
+
+    if (simulationActive())
+        internetStability.reset();
 
     bool primaryConfigured = znajdzWlaczonaSiec(tablica, wielkoscTablicy, 0) >= 0;
     bool backupConfigured = config.enableBackupNetwork &&
@@ -199,6 +297,7 @@ void monitorInternetConnection()
 
     if (!config.watchdogEnabled)
     {
+        internetStability.reset();
         if (WiFi.status() != WL_CONNECTED &&
             (!reconnectStarted || millis() - lastReconnectAttempt >= RECONNECT_INTERVAL_MS))
             connectNetworkType(config.backupNetworkActive ? 1 : 0);
@@ -209,6 +308,7 @@ void monitorInternetConnection()
 
     if (!primaryConfigured && !backupConfigured && WiFi.status() != WL_CONNECTED)
     {
+        internetStability.reset();
         internetAvailable = false;
         statusMsg = "Brak wlaczonej sieci WiFi - tryb konfiguracji";
         return;
@@ -289,6 +389,8 @@ void monitorInternetConnection()
             noteInternetSuccess();
             return;
         }
+        if (!simulationActive())
+            noteInternetFailure();
         internetAvailable = false;
         ledFail();
         if (inGracePeriod)
@@ -307,6 +409,8 @@ void monitorInternetConnection()
     }
     else
     {
+        if (!simulationActive())
+            noteInternetFailure();
         internetAvailable = false;
         ledFail();
         if (!simulationActive() && startupWifiRecovery.waiting(millis()))
@@ -429,6 +533,8 @@ void wykonajReset()
         return;
     startupWifiRecovery.cancel();
     resetFromSimulation = simulationActive();
+    if (!resetFromSimulation)
+        noteInternetFailure();
     totalResets++;
     totalResetsEver++;
     config.totalResets = totalResets;

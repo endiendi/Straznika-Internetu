@@ -19,6 +19,21 @@ próbie nie uruchamia automatycznego resetu ani sieci rezerwowej. Po późniejsz
 stosuje ustawiony czas rozruchu routera przed naliczaniem błędów internetu. Jeśli połączenia
 nadal brak, AP konfiguracyjne uruchamia się po 10 minutach; bez włączonej sieci głównej
 AP jest dostępne od razu. Brak Wi-Fi po starcie nie dowodzi, że router uruchomił się równocześnie.
+Po potwierdzonym powrocie internetu po awarii strażnik zapisuje jedno zdarzenie, także gdy
+router nie wymagał resetu. Kolejne udane sprawdzenia nie generują takich wpisów.
+Wpisy `STABILNOSC` podają czas od wykrycia przerwy do pierwszego udanego sprawdzenia
+oraz co godzinę monitorowania czas bez wykrytych błędów. To wyniki okresowych pomiarów,
+nie gwarancja ciągłej dostępności; liczniki czasu zerują się po restarcie ESP lub symulacji.
+Dziennik ma limit 16 KiB zamiast 50 wpisów; po zapełnieniu zachowuje ostatnie około 8 KiB
+pełnych wpisów. Panel pokazuje ostatnie 8 zdarzeń, a pobrany plik zawiera cały dziennik.
+Diagnostyczny wpis `PING_DIAG` pojawia się przy pierwszym nieudanym sprawdzeniu i jego
+powrocie; zawiera adres ESP, stan Wi-Fi i wpis ARP bramy przed i po pomiarze, tryb radia,
+tryb uśpienia, wolną pamięć oraz wyniki i czasy pomiarów bramy oraz obu hostów.
+Przy pierwszym błędzie `TCP_DIAG` dodatkowo sprawdza połączenie z portem 80 bramy
+i portem 443 drugiego hosta (jeśli host jest adresem IP). Wynik negatywny jest
+niejednoznaczny, ponieważ usługa może nie działać na danym porcie.
+Strażnik wyłącza usypianie modemu Wi-Fi; może to zwiększyć pobór energii. Wpis startowy
+potwierdza ustawienie lub informuje o błędzie.
 
 Monitorowanie wysokiego pingu, zaplanowane resety i tryb uśpienia zostały usunięte. Stare pola tych funkcji w zapisanej konfiguracji są ignorowane.
 Po restarcie ESP odstęp między resetami nie może być dokładnie odtworzony bez działającego zegara. Pięć kolejnych awarii ESP bez 20 minut stabilnej pracy uruchamia tryb bezpieczny: AP działa, ale automatyczne resety routera są wstrzymane do restartu ESP.
